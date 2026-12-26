@@ -1,2 +1,33 @@
-# Spolecny-nakup
-Android aplikace pro soukromé a sdílené nákupní seznamy s Firebase.
+# Společný nákup · Android 1.0.0
+
+Aplikace pro soukromé a sdílené nákupní košíky. Jan Carbol / OpenAI.
+
+## Funkce
+- Jméno nebo přezdívka, anonymní Firebase účet.
+- Neomezený počet košíků (soukromé a sdílené), připojení pomocí náhodného 32znakového kódu.
+- Ve všech košících přednastavené obchody i možnost přidat vlastní.
+- Přidávání, úprava, přesun a mazání položek, množství, poznámka, autor.
+- Živá synchronizace Firestore, místní cache a fronta offline změn.
+- Diktování přes systémové rozpoznávání češtiny, našeptávání z položek daného košíku.
+- Odškrtávání nákupu, jméno kupujícího, historie a obnovení položky z historie.
+- Zobrazení stavu synchronizace a počtu členů.
+
+## Nastavení Firebase (jednorázově)
+1. V [Firebase Console](https://console.firebase.google.com/) založte samostatný projekt (např. Spolecny-nakup), ideálně bez Analytics.
+2. V projektu zaregistrujte Android aplikaci s **přesným názvem balíčku `cz.carbol.spolecnynakup`**. Stáhněte její `google-services.json`.
+3. V Authentication → Sign-in method povolte Anonymous.
+4. V Firestore Database vytvořte databázi v produkčním režimu, ideálně v evropské oblasti. V záložce Rules publikujte celý obsah [firestore.rules](firestore.rules). Nepoužívejte otevřená testovací pravidla.
+5. Při prvním spuštění APK vyberte konfigurační soubor. Všichni členové používají konfiguraci stejného Firebase projektu. Alternativně před sestavením vložte soubor do `app/src/main/assets/google-services.json` (ignorován Gitem), nebo do repository secret `FIREBASE_CONFIG_JSON` pro CI. V žádném případě nevkládejte servisní účty, soukromé podpisové klíče ani jiná privilegovaná přístupová data do veřejného repozitáře.
+
+## Sestavení
+Android 8.0+ (API 26). JDK 17, Android SDK 35, Gradle 8.9.
+Otevřete v Android Studiu (nebo použijte `gradle assembleDebug`). Testovací APK vytvoří také GitHub Actions (Actions → Android APK → příslušný běh → Artifacts).
+
+Pozor: testovací APK z různých běhů mohou mít odlišné debug podpisy. Instalace nové podepsané verze přes původní vyžaduje stejný podpis. Neodinstalovávejte aplikaci se soukromými košíky, pokud nemáte řešení obnovy identity. Stabilní veřejná vydání vyžadují soukromý release klíč a konfiguraci CI.
+
+## Bezpečnost a omezení
+- Firestore pravidla umožňují čtení košíku i jeho položek pouze členům. Soukromý košík nejde připojit ani se znalostí ID.
+- Náhodný pozvánkový kód sdíleného košíku je dlouhodobý tajný klíč; každý, kdo jej zná, se může připojit. Nepublikujte jej veřejně. V této verzi není rotace kódu ani odebírání cizích členů.
+- Anonymní identita zůstává na konkrétní instalaci. Při smazání dat/odinstalaci nelze bez doplnění trvalého přihlášení zaručit obnovení soukromých košíků. Jméno slouží pouze k zobrazení, nikoli k ověřování identity.
+- Souběžné úpravy stejného pole používají poslední přijatý zápis. Při prvotním připojení či připojení k novému košíku je vyžadován internet. Offline stav je místní cache, která nemusí být aktuální.
+- Produkční provoz vyžaduje nasazená pravidla a ověření synchronizace na dvou telefonech.

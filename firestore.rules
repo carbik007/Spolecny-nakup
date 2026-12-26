@@ -1,0 +1,69 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function member(data) { return signed() && request.auth.uid in data.memberIds; }
+    function basketMember(id) {
+      return signed() && exists(/databases/$(database)/documents/baskets/$(id))
+        && member(get(/databases/$(database)/documents/baskets/$(id)).data);
+    }
+    function basketShape(d) {
+      return d.keys().hasOnly(['name','owner','shared','memberIds','stores','createdAt'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 80
+        && d.owner is string && d.shared is bool
+        && d.memberIds is list && d.memberIds.size() > 0 && d.memberIds.size() <= 100
+        && d.owner in d.memberIds && d.stores is list && d.stores.size() <= 100
+        && d.createdAt is timestamp;
+    }
+    function itemShape(d) {
+      return d.keys().hasOnly(['name','quantity','note','store','author','authorUid','done','archived','createdAt','doneBy','doneAt','archivedAt'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 150
+        && d.quantity is string && d.quantity.size() <= 50
+        && d.note is string && d.note.size() <= 300
+        && d.store is string && d.store.size() > 0 && d.store.size() <= 80
+        && d.author is string && d.author.size() > 0 && d.author.size() <= 60
+        && d.authorUid is string && d.done is bool && d.archived is bool
+        && d.createdAt is timestamp && d.doneBy is string && d.doneBy.size() <= 60
+        && (d.doneAt == null || d.doneAt is timestamp)
+        && (d.archivedAt == null || d.archivedAt is timestamp)
+        && (!d.archived || d.done);
+    }
+    match /baskets/{id} {
+      // The UUID is a bearer invitation for a shared basket. It is not enumerable.
+      allow get, list: if member(resource.data);
+      allow create: if signed() && id.matches('^[0-9a-f]{32}$')
+        && basketShape(request.resource.data)
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.createdAt == request.time;
+      allow update: if signed() && basketShape(request.resource.data)
+        && (
+          (member(resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stores']))
+          || (resource.data.owner == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','stores']))
+          || (resource.data.shared == true && !(request.auth.uid in resource.data.memberIds)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds'])
+            && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().union([request.auth.uid].toSet())
+            && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1)
+          || (member(resource.data) && resource.data.owner != request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds'])
+            && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().difference([request.auth.uid].toSet())
+            && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1)
+        );
+      allow delete: if false;
+      match /items/{itemId} {
+        allow read: if basketMember(id);
+        allow create: if basketMember(id) && itemShape(request.resource.data)
+          && request.resource.data.authorUid == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.done == false && request.resource.data.archived == false
+          && request.resource.data.doneBy == '' && request.resource.data.doneAt == null
+          && request.resource.data.archivedAt == null;
+        allow update: if basketMember(id) && itemShape(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','quantity','note','store','done','archived','doneBy','doneAt','archivedAt']);
+        allow delete: if basketMember(id);
+      }
+    }
+  }
+}
