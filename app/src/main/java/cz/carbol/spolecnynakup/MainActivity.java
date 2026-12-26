@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
         }
         if(config==null){showConfig(null);return;}
         connect(config);
+        checkUpdates(false);
     }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -228,14 +229,64 @@ public class MainActivity extends Activity {
         .setPositiveButton("Sdílet",(d,w)->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Připoj se v aplikaci Společný nákup pomocí kódu: "+id);startActivity(Intent.createChooser(i,"Sdílet pozvánku"));}).show();
     }
     private void settings(){
-        List<String> labels=new ArrayList<>(Arrays.asList("Změnit jméno","O aplikaci"));DocumentSnapshot b=currentBasket();
+        List<String> labels=new ArrayList<>(Arrays.asList("Změnit jméno","O aplikaci","Zkontrolovat aktualizace"));DocumentSnapshot b=currentBasket();
         if(b!=null&&uid.equals(str(b,"owner")))labels.add("Přejmenovat košík");else if(b!=null&&yes(b,"shared"))labels.add("Opustit košík");
         new AlertDialog.Builder(this).setTitle("Nastavení").setItems(labels.toArray(new String[0]),(d,n)->{
             if(n==0){EditText e=field("Jméno",name,60);new AlertDialog.Builder(this).setTitle("Změnit jméno").setView(e).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty()){name=value(e);prefs.edit().putString("name",name).apply();if(basketId==null)renderHome();else renderBasket();}}).show();}
-            else if(n==1){new AlertDialog.Builder(this).setTitle("Společný nákup 1.0.0").setMessage("Jan Carbol / OpenAI\n\nAnonymní Firebase účet je vázán na tuto instalaci. Při smazání dat aplikace může být přístup k soukromým košíkům ztracen.\n\nZdrojový kód a verze: GitHub.").setNegativeButton("Zavřít",null).setPositiveButton("GitHub",(a,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/carbik007/Spolecny-nakup/releases")))).show();}
+            else if(n==1){new AlertDialog.Builder(this).setTitle("Společný nákup "+BuildConfig.VERSION_NAME).setMessage("Jan Carbol / OpenAI\n\nAnonymní Firebase účet je vázán na tuto instalaci. Při smazání dat aplikace může být přístup k soukromým košíkům ztracen.\n\nZdrojový kód a verze: GitHub.").setNegativeButton("Zavřít",null).setPositiveButton("GitHub",(a,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/carbik007/Spolecny-nakup/releases")))).show();}
+            else if(n==2){checkUpdates(true);}
             else if(b!=null&&uid.equals(str(b,"owner"))){EditText e=field("Název",str(b,"name"),80);new AlertDialog.Builder(this).setTitle("Přejmenovat košík").setView(e).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty())basketRef(b.getId()).update("name",value(e)).addOnFailureListener(this,this::fail);}).show();}
             else if(b!=null)new AlertDialog.Builder(this).setMessage("Opravdu chcete opustit košík? Opět se můžete připojit s pozvánkou.").setNegativeButton("Zrušit",null).setPositiveButton("Opustit",(a,w)->{basketRef(b.getId()).update("memberIds",FieldValue.arrayRemove(uid)).addOnFailureListener(this,this::fail);goHome();}).show();
         }).show();
+    }
+    private boolean updateInProgress=false;
+    private static int compareVersions(String a,String b) {
+        String[] x=a.replaceFirst("^v","").split("\\."), y=b.replaceFirst("^v","").split("\\.");
+        for(int i=0;i<Math.max(x.length,y.length);i++){
+            int av=i<x.length?Integer.parseInt(x[i]):0,bv=i<y.length?Integer.parseInt(y[i]):0;
+            if(av!=bv)return Integer.compare(av,bv);
+        }
+        return 0;
+    }
+    private void checkUpdates(boolean manual) {
+        if(updateInProgress){if(manual)toast("Kontrola již probíhá.");return;}
+        updateInProgress=true;
+        new Thread(()->{
+            String version=null, download=null, error=null;
+            java.net.HttpURLConnection connection=null;
+            try {
+                connection=(java.net.HttpURLConnection)new java.net.URL("https://api.github.com/repos/carbik007/Spolecny-nakup/releases/latest").openConnection();
+                connection.setConnectTimeout(8000);connection.setReadTimeout(8000);
+                connection.setRequestProperty("Accept","application/vnd.github+json");
+                connection.setRequestProperty("User-Agent","Spolecny-nakup-Android");
+                if(connection.getResponseCode()!=200)throw new IOException("Vydání není dostupné.");
+                JSONObject release;
+                try(InputStream in=connection.getInputStream()){release=new JSONObject(readLimited(in));}
+                String tag=release.getString("tag_name");
+                if(tag.matches("v[0-9]+(\\.[0-9]+){1,2}")&&compareVersions(tag,BuildConfig.VERSION_NAME)>0){
+                    JSONArray assets=release.getJSONArray("assets");
+                    String expected="Spolecny-nakup-"+tag.substring(1)+".apk";
+                    for(int i=0;i<assets.length();i++){
+                        JSONObject asset=assets.getJSONObject(i);
+                        if(expected.equals(asset.getString("name"))){
+                            String url=asset.getString("browser_download_url");
+                            if(url.equals("https://github.com/carbik007/Spolecny-nakup/releases/download/"+tag+"/"+expected)){version=tag.substring(1);download=url;break;}
+                        }
+                    }
+                    if(download==null)throw new IOException("APK nové verze zatím není k dispozici.");
+                }
+            }catch(Exception e){error="Aktualizace se nepodařilo ověřit. Zkuste to později.";}
+            finally {if(connection!=null)connection.disconnect();}
+            final String v=version,u=download,err=error;
+            runOnUiThread(()->{
+                updateInProgress=false;
+                if(isFinishing()||isDestroyed())return;
+                if(v!=null&&u!=null)new AlertDialog.Builder(this).setTitle("Dostupná aktualizace "+v)
+                    .setMessage("Stáhne se podepsaná APK z GitHubu. Po stažení potvrďte instalaci aktualizace Androidem. Stávající košíky zůstanou zachovány.")
+                    .setNegativeButton("Později",null).setPositiveButton("Stáhnout",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(u)))).show();
+                else if(manual)toast(err==null?"Máte aktuální verzi.":err);
+            });
+        }).start();
     }
     private void voice(AutoCompleteTextView field){speechTarget=field;Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"cs-CZ");i.putExtra(RecognizerIntent.EXTRA_PROMPT,"Co koupit?");try{startActivityForResult(i,SPEECH);}catch(ActivityNotFoundException e){toast("Rozpoznávání řeči není na zařízení dostupné.");}}
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(resultCode!=RESULT_OK||data==null)return;

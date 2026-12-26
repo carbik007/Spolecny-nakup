@@ -2,13 +2,14 @@ name: Android APK
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  build:
+  signed-release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -18,16 +19,64 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Firebase configuration (optional)
+      - name: Configure Firebase and release signing
         env:
           FIREBASE_CONFIG: ${{ secrets.FIREBASE_CONFIG_JSON }}
+          SIGNING_BUNDLE: ${{ secrets.ANDROID_SIGNING_BUNDLE }}
         run: |
-          if [ -n "$FIREBASE_CONFIG" ]; then
-            printf '%s' "$FIREBASE_CONFIG" > app/src/main/assets/google-services.json
-          fi
-      - name: Build test APK
-        run: gradle assembleDebug --stacktrace
+          umask 077
+          python3 - <<'PY'
+          import json, os, base64, pathlib
+          config = json.loads(os.environ["FIREBASE_CONFIG"])
+          assert config["project_info"]["project_id"] == "spolecny-nakup-79749"
+          assert any(c["client_info"]["android_client_info"]["package_name"] == "cz.carbol.spolecnynakup" for c in config["client"])
+          dest = pathlib.Path("app/src/main/assets/google-services.json")
+          dest.parent.mkdir(parents=True, exist_ok=True)
+          dest.write_text(json.dumps(config))
+          b = json.loads(os.environ["SIGNING_BUNDLE"])
+          password = b["password"]
+          print("::add-mask::" + password)
+          key = pathlib.Path(os.environ["RUNNER_TEMP"]) / "spolecny-nakup.p12"
+          key.write_bytes(base64.b64decode(b["keystore_b64"], validate=True))
+          with open(os.environ["GITHUB_ENV"],"a") as out:
+              out.write(f"SIGNING_KEYSTORE={key}\nSIGNING_STORE_PASSWORD={password}\nSIGNING_KEY_PASSWORD={password}\nSIGNING_KEY_ALIAS={b['alias']}\n")
+          PY
+      - name: Build signed APK
+        run: gradle assembleRelease --stacktrace
+      - name: Verify signature and prepare release asset
+        id: apk
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n "s/.*versionName '\\([^']*\\)'.*/\\1/p" app/build.gradle)"
+          test -n "$VERSION"
+          APK="Spolecny-nakup-$VERSION.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          unzip -l "$APK" | grep 'assets/google-services.json'
+          sha256sum "$APK" > "$APK.sha256"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "file=$APK" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: Spolecny-nakup-test
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Spolecny-nakup-${{ steps.apk.outputs.version }}
+          path: |
+            ${{ steps.apk.outputs.file }}
+            ${{ steps.apk.outputs.file }}.sha256
+      - name: Publish new public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.apk.outputs.version }}
+          APK: ${{ steps.apk.outputs.file }}
+        run: |
+          set -euo pipefail
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Increment versionName and versionCode to publish an update."
+          else
+            gh release create "$TAG" "$APK" "$APK.sha256" --target "$GITHUB_SHA" --title "Společný nákup $VERSION" --notes "Podepsané Android APK. Firebase je přednastaveno. Aktualizaci instalujte přes předchozí veřejně podepsanou verzi." --latest
+          fi
+      - name: Remove temporary signing files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/spolecny-nakup.p12" app/src/main/assets/google-services.json

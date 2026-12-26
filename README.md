@@ -1,4 +1,4 @@
-# Společný nákup · Android 1.0.0
+# Společný nákup · Android 1.0.1
 
 Aplikace pro soukromé a sdílené nákupní košíky. Jan Carbol / OpenAI.
 
@@ -31,3 +31,8 @@ Pozor: testovací APK z různých běhů mohou mít odlišné debug podpisy. Ins
 - Anonymní identita zůstává na konkrétní instalaci. Při smazání dat/odinstalaci nelze bez doplnění trvalého přihlášení zaručit obnovení soukromých košíků. Jméno slouží pouze k zobrazení, nikoli k ověřování identity.
 - Souběžné úpravy stejného pole používají poslední přijatý zápis. Při prvotním připojení či připojení k novému košíku je vyžadován internet. Offline stav je místní cache, která nemusí být aktuální.
 - Produkční provoz vyžaduje nasazená pravidla a ověření synchronizace na dvou telefonech.
+
+## Veřejná vydání od 1.0.1
+Aktuální podepsané APK je na [GitHub Releases](https://github.com/carbik007/Spolecny-nakup/releases/latest). GitHub Actions sestaví a ověří release APK s konfigurací Firebase a stálým podpisem. Nové vydání vznikne při změně versionName; pro každou aktualizaci navyšte také versionCode.
+Konfigurace je uložena v repository secret `FIREBASE_CONFIG_JSON`, podpisový balíček v `ANDROID_SIGNING_BUNDLE`. Nepublikujte zálohu podpisu. První testovací APK 1.0.0 má jiný podpis; musí se odinstalovat před první instalací podepsaného vydání 1.0.1 (pozor na ztrátu anonymní identity a soukromých košíků).
+Aplikace kontroluje nová veřejná vydání při spuštění, ručně také v Nastavení. Stažení a instalaci potvrzuje uživatel.
