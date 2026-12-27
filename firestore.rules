@@ -13,14 +13,19 @@ service cloud.firestore {
       return basketMember(id)
         && active(get(/databases/$(database)/documents/baskets/$(id)).data);
     }
+    function shoppingMember(id) {
+      return basketActiveMember(id)
+        && get(/databases/$(database)/documents/baskets/$(id)).data.get('kind', 'shopping') == 'shopping';
+    }
     function basketShape(d) {
-      return d.keys().hasOnly(['name','owner','shared','memberIds','stores','createdAt','deleting'])
+      return d.keys().hasOnly(['name','owner','shared','memberIds','stores','createdAt','deleting','kind'])
         && d.name is string && d.name.size() > 0 && d.name.size() <= 80
         && d.owner is string && d.shared is bool
         && d.memberIds is list && d.memberIds.size() > 0 && d.memberIds.size() <= 100
         && d.owner in d.memberIds && d.stores is list && d.stores.size() <= 100
         && d.createdAt is timestamp
         && (d.shared || d.memberIds == [d.owner])
+        && d.get('kind', 'shopping') in ['shopping','wallet']
         && d.get('deleting', false) is bool
         && (!deleting(d) || (!d.shared && d.memberIds == [d.owner]));
     }
@@ -67,6 +72,10 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleting','shared','memberIds']))
           || (active(request.resource.data) && (
           (resource.data.owner == request.auth.uid
+            && resource.data.get('kind', 'shopping') == 'shopping'
+            && request.resource.data.get('kind', 'shopping') == 'wallet'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['kind']))
+          || (resource.data.owner == request.auth.uid
             && request.resource.data.shared != resource.data.shared
             && request.resource.data.memberIds == [request.auth.uid]
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shared','memberIds']))
@@ -103,13 +112,13 @@ service cloud.firestore {
       }
       match /items/{itemId} {
         allow read: if basketMember(id);
-        allow create: if basketActiveMember(id) && itemShape(request.resource.data)
+        allow create: if shoppingMember(id) && itemShape(request.resource.data)
           && request.resource.data.authorUid == request.auth.uid
           && request.resource.data.createdAt == request.time
           && request.resource.data.done == false && request.resource.data.archived == false
           && request.resource.data.doneBy == '' && request.resource.data.doneAt == null
           && request.resource.data.archivedAt == null;
-        allow update: if basketActiveMember(id) && itemShape(request.resource.data)
+        allow update: if shoppingMember(id) && itemShape(request.resource.data)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','quantity','note','store','done','archived','doneBy','doneAt','archivedAt','photo']);
         allow delete: if basketMember(id);
       }
