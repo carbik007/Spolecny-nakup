@@ -7,13 +7,22 @@ service cloud.firestore {
       return signed() && exists(/databases/$(database)/documents/baskets/$(id))
         && member(get(/databases/$(database)/documents/baskets/$(id)).data);
     }
+    function deleting(d) { return d.get('deleting', false) == true; }
+    function active(d) { return !deleting(d) && d.get('deleted', false) != true; }
+    function basketActiveMember(id) {
+      return basketMember(id)
+        && active(get(/databases/$(database)/documents/baskets/$(id)).data);
+    }
     function basketShape(d) {
-      return d.keys().hasOnly(['name','owner','shared','memberIds','stores','createdAt'])
+      return d.keys().hasOnly(['name','owner','shared','memberIds','stores','createdAt','deleting'])
         && d.name is string && d.name.size() > 0 && d.name.size() <= 80
         && d.owner is string && d.shared is bool
         && d.memberIds is list && d.memberIds.size() > 0 && d.memberIds.size() <= 100
         && d.owner in d.memberIds && d.stores is list && d.stores.size() <= 100
-        && d.createdAt is timestamp;
+        && d.createdAt is timestamp
+        && (d.shared || d.memberIds == [d.owner])
+        && d.get('deleting', false) is bool
+        && (!deleting(d) || (!d.shared && d.memberIds == [d.owner]));
     }
     function itemShape(d) {
       return d.keys().hasOnly(['name','quantity','note','store','author','authorUid','done','archived','createdAt','doneBy','doneAt','archivedAt','photo'])
@@ -49,9 +58,19 @@ service cloud.firestore {
         && basketShape(request.resource.data)
         && request.resource.data.owner == request.auth.uid
         && request.resource.data.memberIds == [request.auth.uid]
-        && request.resource.data.createdAt == request.time;
-      allow update: if signed() && basketShape(request.resource.data)
-        && (
+        && request.resource.data.createdAt == request.time
+        && active(request.resource.data);
+      allow update: if signed() && (
+        (active(resource.data) && basketShape(request.resource.data) && (
+          (resource.data.owner == request.auth.uid
+            && deleting(request.resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleting','shared','memberIds']))
+          || (active(request.resource.data) && (
+          (resource.data.owner == request.auth.uid
+            && request.resource.data.shared != resource.data.shared
+            && request.resource.data.memberIds == [request.auth.uid]
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shared','memberIds']))
+          ||
           (member(resource.data)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stores']))
           || (resource.data.owner == request.auth.uid
@@ -64,26 +83,33 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds'])
             && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().difference([request.auth.uid].toSet())
             && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1)
+          ))))
+        || (deleting(resource.data) && resource.data.owner == request.auth.uid
+            && request.resource.data.keys().hasOnly(['owner','memberIds','deleted'])
+            && request.resource.data.owner == request.auth.uid
+            && request.resource.data.memberIds == []
+            && request.resource.data.deleted == true)
         );
+      // Keep a minimal tombstone to prevent reuse of a removed basket's invitation ID.
       allow delete: if false;
       match /wallet/{entryId} {
         allow read: if basketMember(id);
-        allow create: if basketMember(id) && walletShape(request.resource.data)
+        allow create: if basketActiveMember(id) && walletShape(request.resource.data)
           && request.resource.data.authorUid == request.auth.uid
           && request.resource.data.createdAt == request.time && request.resource.data.used == false;
-        allow update: if basketMember(id) && walletShape(request.resource.data)
+        allow update: if basketActiveMember(id) && walletShape(request.resource.data)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['type','title','store','code','format','expiry','amount','note','photo','used']);
         allow delete: if basketMember(id);
       }
       match /items/{itemId} {
         allow read: if basketMember(id);
-        allow create: if basketMember(id) && itemShape(request.resource.data)
+        allow create: if basketActiveMember(id) && itemShape(request.resource.data)
           && request.resource.data.authorUid == request.auth.uid
           && request.resource.data.createdAt == request.time
           && request.resource.data.done == false && request.resource.data.archived == false
           && request.resource.data.doneBy == '' && request.resource.data.doneAt == null
           && request.resource.data.archivedAt == null;
-        allow update: if basketMember(id) && itemShape(request.resource.data)
+        allow update: if basketActiveMember(id) && itemShape(request.resource.data)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','quantity','note','store','done','archived','doneBy','doneAt','archivedAt','photo']);
         allow delete: if basketMember(id);
       }

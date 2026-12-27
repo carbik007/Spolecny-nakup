@@ -132,6 +132,7 @@ public class MainActivity extends Activity {
     private String str(DocumentSnapshot d,String k){Object o=d.get(k);return o instanceof String?(String)o:"";}
     private boolean yes(DocumentSnapshot d,String k){return Boolean.TRUE.equals(d.getBoolean(k));}
     private DocumentSnapshot currentBasket(){for(DocumentSnapshot d:baskets)if(d.getId().equals(basketId))return d;return null;}
+    private DocumentSnapshot findBasket(String id){for(DocumentSnapshot d:baskets)if(d.getId().equals(id))return d;return null;}
     private DocumentReference basketRef(String id){return db.collection("baskets").document(id);}
     private CollectionReference itemRef(String id){return basketRef(id).collection("items");}
     @SuppressWarnings("unchecked") private List<String> stores(DocumentSnapshot d){List<String> r=new ArrayList<>();Object v=d.get("stores");if(v instanceof List)for(Object x:(List<?>)v)if(x instanceof String&&!r.contains(x))r.add((String)x);for(DocumentSnapshot it:items){String s=str(it,"store");if(!s.isEmpty()&&!r.contains(s))r.add(s);}return r;}
@@ -139,12 +140,14 @@ public class MainActivity extends Activity {
     private void renderHome(){
         shell("Společný nákup",false);updateStatus();TextView h=txt("Moje košíky",20,DARK,true);body.addView(h);gap(body,10);
         LinearLayout controls=row();weighted(controls,btn("+ Nový košík",true,this::newBasket));weighted(controls,btn("Připojit se",false,this::joinBasket));body.addView(controls);gap(body,14);
-        if(!baskets.isEmpty()){body.addView(btn("Poukazy, kupony a karty",false,this::chooseWallet));gap(body,10);}
+        if(baskets.stream().anyMatch(d->!yes(d,"deleting"))){body.addView(btn("Poukazy, kupony a karty",false,this::chooseWallet));gap(body,10);}
         if(baskets.isEmpty()) {LinearLayout c=card(body);c.addView(txt(basketsLoaded?"Zatím nemáte žádný košík":"Načítám košíky…",18,DARK,true));c.addView(txt("Vytvořte soukromý nebo sdílený košík, případně zadejte pozvánkový kód.",14,GRAY,false));}
         for(DocumentSnapshot d:baskets){
             LinearLayout c=card(body);LinearLayout r=row();LinearLayout l=column();l.addView(txt(str(d,"name"),20,DARK,true));
-            List<?> members=(List<?>)d.get("memberIds");l.addView(txt(yes(d,"shared")?"Sdílený • "+(members==null?0:members.size())+" členů":"Soukromý • pouze já",13,GRAY,false));
-            r.addView(l,new LinearLayout.LayoutParams(0,-2,1));r.addView(txt("›",32,GREEN,true));c.addView(r);c.setOnClickListener(v->openBasket(d.getId()));c.setFocusable(true);
+            List<?> members=(List<?>)d.get("memberIds");l.addView(txt(yes(d,"deleting")?"Probíhá mazání":yes(d,"shared")?"Sdílený • "+(members==null?0:members.size())+" členů":"Soukromý • pouze já",13,GRAY,false));
+            r.addView(l,new LinearLayout.LayoutParams(0,-2,1));Button more=btn(yes(d,"deleting")?"Dokončit":"⋮",false,()->basketMenu(d));
+            more.setContentDescription("Možnosti košíku "+str(d,"name"));r.addView(more);c.addView(r);
+            c.setOnClickListener(v->{if(yes(d,"deleting"))basketMenu(d);else openBasket(d.getId());});c.setFocusable(true);
         }
     }
     private EditText field(String hint,String initial,int max){EditText e=new EditText(this);e.setSingleLine(true);e.setTextSize(16);e.setHint(hint);e.setText(initial);e.setSelectAllOnFocus(false);e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});return e;}
@@ -167,6 +170,7 @@ public class MainActivity extends Activity {
         }));d.show();
     }
     private void openBasket(String id){
+        DocumentSnapshot target=findBasket(id);if(target!=null&&yes(target,"deleting")){basketMenu(target);return;}
         if(itemsListener!=null)itemsListener.remove();closeWalletListener();walletOpen=false;basketId=id;store=null;history=false;itemsLoaded=false;itemCache=false;itemPending=false;items.clear();renderBasket();
         itemsListener=itemRef(id).addSnapshotListener(MetadataChanges.INCLUDE,(snap,error)->{
             if(!id.equals(basketId)||isFinishing())return;if(error!=null){fail(error);return;}if(snap==null)return;
@@ -174,7 +178,7 @@ public class MainActivity extends Activity {
         });
     }
     private void renderBasket(){
-        DocumentSnapshot d=currentBasket();if(d==null)return;
+        DocumentSnapshot d=currentBasket();if(d==null)return;if(yes(d,"deleting")){goHome();return;}
         shell(str(d,"name"),true);updateStatus();LinearLayout top=row();
         weighted(top,btn(history?"Nákup":"Historie",false,()->{history=!history;renderBasket();}));
         weighted(top,btn("+ Obchod",false,()->addStore(d.getId())));
@@ -236,16 +240,64 @@ public class MainActivity extends Activity {
         .setNegativeButton("Zavřít",null).setNeutralButton("Kopírovat",(d,w)->{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Pozvánka",id));toast("Kód zkopírován");})
         .setPositiveButton("Sdílet",(d,w)->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Připoj se v aplikaci Společný nákup pomocí kódu: "+id);startActivity(Intent.createChooser(i,"Sdílet pozvánku"));}).show();
     }
+    private final Set<String> deletingNow=new HashSet<>();
+    private void basketMenu(DocumentSnapshot original){
+        DocumentSnapshot b=findBasket(original.getId());if(b==null)return;
+        boolean owner=uid.equals(str(b,"owner"));
+        if(yes(b,"deleting")){
+            if(owner)new AlertDialog.Builder(this).setTitle("Nedokončené mazání").setMessage("Košík se již ruší. Dokončete odstranění všech jeho položek, historie, fotografií, poukazů a karet.").setNegativeButton("Později",null).setPositiveButton("Dokončit mazání",(d,w)->deleteBasket(b)).show();
+            return;
+        }
+        if(owner){
+            new AlertDialog.Builder(this).setTitle(str(b,"name")).setItems(new String[]{"Přejmenovat košík",yes(b,"shared")?"Změnit na soukromý":"Změnit na sdílený","Smazat košík"},(d,n)->{
+                if(n==0){EditText e=field("Název",str(b,"name"),80);new AlertDialog.Builder(this).setTitle("Přejmenovat košík").setView(e).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty())basketRef(b.getId()).update("name",value(e)).addOnFailureListener(this,this::fail);}).show();}
+                else if(n==1)changeBasketType(b);
+                else new AlertDialog.Builder(this).setTitle("Trvale smazat košík?").setMessage("Košík „"+str(b,"name")+"“ včetně nákupních položek, historie, fotografií, poukazů, kuponů a karet bude odstraněn pro všechny členy. Tuto akci nelze vrátit. Je nutné připojení k internetu.").setNegativeButton("Zrušit",null).setPositiveButton("Trvale smazat",(a,w)->deleteBasket(b)).show();
+            }).show();
+        }else if(yes(b,"shared")){
+            new AlertDialog.Builder(this).setTitle(str(b,"name")).setItems(new String[]{"Opustit košík"},(d,n)->new AlertDialog.Builder(this).setMessage("Opravdu chcete opustit košík? Ostatním členům zůstane zachován.").setNegativeButton("Zrušit",null).setPositiveButton("Opustit",(a,w)->{basketRef(b.getId()).update("memberIds",FieldValue.arrayRemove(uid)).addOnFailureListener(this,this::fail);if(b.getId().equals(basketId))goHome();}).show()).show();
+        }
+    }
+    private void changeBasketType(DocumentSnapshot b){
+        boolean shared=!yes(b,"shared");
+        String message=shared?"Košík můžete sdílet pozvánkou. Pokud už byl dříve sdílený, dřívější pozvánkový kód bude znovu platný.":"Ostatní členové ztratí přístup ke košíku, jeho položkám, historii, poukazům i kartám. Košík i jeho obsah zůstanou vám. Již uložené kopie na jiných zařízeních nelze vzdáleně odstranit.";
+        new AlertDialog.Builder(this).setTitle(shared?"Změnit na sdílený?":"Změnit na soukromý?").setMessage(message).setNegativeButton("Zrušit",null).setPositiveButton("Změnit",(d,w)->{
+            Map<String,Object> changes=new HashMap<>();changes.put("shared",shared);changes.put("memberIds",Collections.singletonList(uid));
+            db.runTransaction(tx->{DocumentSnapshot latest=tx.get(b.getReference());if(!latest.exists()||yes(latest,"deleting")||!uid.equals(str(latest,"owner")))throw new IllegalStateException("Košík již není dostupný.");
+                if(yes(latest,"shared")!=shared)tx.update(b.getReference(),changes);return null;
+            }).addOnSuccessListener(this,x->{toast(shared?"Košík je nyní sdílený.":"Košík je nyní soukromý.");if(shared)invite(b.getId());}).addOnFailureListener(this,this::fail);
+        }).show();
+    }
+    private void deleteBasket(DocumentSnapshot b){
+        String id=b.getId();if(!deletingNow.add(id)){toast("Mazání již probíhá.");return;}
+        if(id.equals(basketId))goHome();toast("Mažu košík, vyčkejte…");
+        DocumentReference ref=b.getReference();Map<String,Object> mark=new HashMap<>();mark.put("deleting",true);mark.put("shared",false);mark.put("memberIds",Collections.singletonList(uid));
+        db.runTransaction(tx->{DocumentSnapshot current=tx.get(ref);if(!current.exists()||!uid.equals(str(current,"owner")))throw new IllegalStateException("Košík nelze smazat.");
+            if(!yes(current,"deleting"))tx.update(ref,mark);return null;
+        }).addOnSuccessListener(x->purgeCollection(ref,0)).addOnFailureListener(e->deleteFailed(id,e));
+    }
+    private void purgeCollection(DocumentReference ref,int index){
+        String[] collections={"items","wallet"};
+        if(index==collections.length){
+            Map<String,Object> tombstone=new HashMap<>();tombstone.put("owner",uid);tombstone.put("memberIds",Collections.emptyList());tombstone.put("deleted",true);
+            ref.set(tombstone).addOnSuccessListener(x->{deletingNow.remove(ref.getId());toast("Košík byl smazán.");}).addOnFailureListener(e->deleteFailed(ref.getId(),e));return;
+        }
+        ref.collection(collections[index]).limit(40).get(Source.SERVER).addOnSuccessListener(snap->{
+            if(snap.isEmpty()){purgeCollection(ref,index+1);return;}
+            WriteBatch batch=db.batch();for(DocumentSnapshot entry:snap.getDocuments())batch.delete(entry.getReference());
+            batch.commit().addOnSuccessListener(x->purgeCollection(ref,index)).addOnFailureListener(e->deleteFailed(ref.getId(),e));
+        }).addOnFailureListener(e->deleteFailed(ref.getId(),e));
+    }
+    private void deleteFailed(String id,Exception error){deletingNow.remove(id);toast("Mazání nebylo dokončeno. Zkontrolujte připojení a zkuste znovu. "+error.getLocalizedMessage());}
     private void settings(){
         List<String> labels=new ArrayList<>(Arrays.asList("Změnit jméno","O aplikaci","Zkontrolovat aktualizace","Upozornění na expiraci"));DocumentSnapshot b=currentBasket();
-        if(b!=null&&uid.equals(str(b,"owner")))labels.add("Přejmenovat košík");else if(b!=null&&yes(b,"shared"))labels.add("Opustit košík");
+        if(b!=null)labels.add("Správa košíku");
         new AlertDialog.Builder(this).setTitle("Nastavení").setItems(labels.toArray(new String[0]),(d,n)->{
             if(n==0){EditText e=field("Jméno",name,60);new AlertDialog.Builder(this).setTitle("Změnit jméno").setView(e).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty()){name=value(e);prefs.edit().putString("name",name).apply();if(basketId==null)renderHome();else renderCurrent();}}).show();}
             else if(n==1){new AlertDialog.Builder(this).setTitle("Společný nákup "+BuildConfig.VERSION_NAME).setMessage("Jan Carbol / OpenAI\n\nAnonymní Firebase účet je vázán na tuto instalaci. Při smazání dat aplikace může být přístup k soukromým košíkům ztracen.\n\nZdrojový kód a verze: GitHub.").setNegativeButton("Zavřít",null).setPositiveButton("GitHub",(a,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/carbik007/Spolecny-nakup/releases")))).show();}
             else if(n==2){checkUpdates(true);}
             else if(n==3){expirySettings();}
-            else if(b!=null&&uid.equals(str(b,"owner"))){EditText e=field("Název",str(b,"name"),80);new AlertDialog.Builder(this).setTitle("Přejmenovat košík").setView(e).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty())basketRef(b.getId()).update("name",value(e)).addOnFailureListener(this,this::fail);}).show();}
-            else if(b!=null)new AlertDialog.Builder(this).setMessage("Opravdu chcete opustit košík? Opět se můžete připojit s pozvánkou.").setNegativeButton("Zrušit",null).setPositiveButton("Opustit",(a,w)->{basketRef(b.getId()).update("memberIds",FieldValue.arrayRemove(uid)).addOnFailureListener(this,this::fail);goHome();}).show();
+            else if(b!=null)basketMenu(b);
         }).show();
     }
     private ScrollView scrollForm(LinearLayout form){ScrollView scroll=new ScrollView(this);scroll.addView(form);return scroll;}
@@ -262,13 +314,14 @@ public class MainActivity extends Activity {
             holder.addView(actions);
         };redraw[0].run();
     }
-    private void renderCurrent(){if(walletOpen)renderWallet();else renderBasket();}
+    private void renderCurrent(){DocumentSnapshot b=currentBasket();if(b!=null&&yes(b,"deleting")){goHome();return;}if(walletOpen)renderWallet();else renderBasket();}
     private void backScreen(){if(walletOpen){walletOpen=false;closeWalletListener();renderBasket();}else goHome();}
     private void closeWalletListener(){if(walletListener!=null){walletListener.remove();walletListener=null;}wallet.clear();walletLoaded=false;walletCache=false;walletPending=false;}
     private CollectionReference walletRef(String id){return basketRef(id).collection("wallet");}
     private void chooseWallet(){
-        String[] options=new String[baskets.size()];String[] ids=new String[baskets.size()];
-        for(int i=0;i<baskets.size();i++){DocumentSnapshot d=baskets.get(i);ids[i]=d.getId();options[i]=str(d,"name")+(yes(d,"shared")?" (sdílený)":" (soukromý)");}
+        List<DocumentSnapshot> available=new ArrayList<>();for(DocumentSnapshot d:baskets)if(!yes(d,"deleting"))available.add(d);
+        String[] options=new String[available.size()];String[] ids=new String[available.size()];
+        for(int i=0;i<available.size();i++){DocumentSnapshot d=available.get(i);ids[i]=d.getId();options[i]=str(d,"name")+(yes(d,"shared")?" (sdílený)":" (soukromý)");}
         new AlertDialog.Builder(this).setTitle("Vyberte soukromý nebo sdílený košík").setItems(options,(a,i)->{openBasket(ids[i]);openWallet();}).show();
     }
     private int walletTab=0;

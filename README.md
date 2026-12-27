@@ -44,3 +44,6 @@ Aplikace kontroluje nová veřejná vydání při spuštění, ručně také v N
 - Fotografie nákupních položek lze vyfotit nebo vybrat z galerie, zobrazit a odebrat. JPEG je zmenšen na nejvýše 1500 px na delší straně a 175 kB, ukládá se do Firestore (nevyžaduje Firebase Storage). Platí kvóty Firestore.
 - Volitelné denní upozornění na nevyužité poukazy a kupony do 7 dní před expirací; Android může zpozdit kontrolu na pozadí. Přístup do wallet a k fotografiím mají pouze členové košíku. Aktualizujte Firestore Rules před instalací 1.1.0.
 - Účtenky ani záruky nejsou součástí.
+
+## Verze 1.1.1 – správa košíků
+V nabídce ⋮ na úvodní obrazovce a Nastavení → Správa košíku může vlastník změnit název, typ (soukromý/sdílený) a trvale smazat košík. Změna na soukromý odstraní všechna ostatní členství; při opětovném sdílení bude původní pozvánkový kód znovu platný. Smazání vyžaduje internet a potvrzení, nejprve uzamkne zápisy, odstraní položky i peněženku po dávkách a zanechá pouze minimální nepřístupný záznam proti opětovnému použití ID. Při přerušení lze mazání dokončit. Ostatní členové mohou košík opustit. Aktualizujte Firestore Rules před instalací 1.1.1.

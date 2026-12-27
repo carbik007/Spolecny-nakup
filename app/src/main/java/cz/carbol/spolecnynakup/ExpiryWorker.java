@@ -38,6 +38,7 @@ public class ExpiryWorker extends Worker {
             QuerySnapshot baskets=Tasks.await(db.collection("baskets").whereArrayContains("memberIds",user.getUid()).get(Source.SERVER),25,TimeUnit.SECONDS);
             int count=0;
             for(DocumentSnapshot basket:baskets.getDocuments()){
+                if(Boolean.TRUE.equals(basket.getBoolean("deleting")))continue;
                 QuerySnapshot wallet=Tasks.await(basket.getReference().collection("wallet").whereEqualTo("used",false).get(Source.SERVER),25,TimeUnit.SECONDS);
                 for(DocumentSnapshot entry:wallet.getDocuments()){
                     if("loyalty".equals(entry.getString("type")))continue;
