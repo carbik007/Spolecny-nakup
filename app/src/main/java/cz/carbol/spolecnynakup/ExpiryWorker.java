@@ -36,21 +36,21 @@ public class ExpiryWorker extends Worker {
             FirebaseUser user=FirebaseAuth.getInstance().getCurrentUser();if(user==null)return Result.success();
             FirebaseFirestore db=FirebaseFirestore.getInstance();
             QuerySnapshot baskets=Tasks.await(db.collection("baskets").whereArrayContains("memberIds",user.getUid()).get(Source.SERVER),25,TimeUnit.SECONDS);
-            int count=0;
+            int count=0;int threshold=ExpiryStatus.threshold(prefs.getInt("expiry_days",ExpiryStatus.DEFAULT_DAYS));
             for(DocumentSnapshot basket:baskets.getDocuments()){
                 if(Boolean.TRUE.equals(basket.getBoolean("deleting")))continue;
                 QuerySnapshot wallet=Tasks.await(basket.getReference().collection("wallet").whereEqualTo("used",false).get(Source.SERVER),25,TimeUnit.SECONDS);
                 for(DocumentSnapshot entry:wallet.getDocuments()){
                     if("loyalty".equals(entry.getString("type")))continue;
                     String expiry=entry.getString("expiry");if(expiry==null||expiry.isEmpty())continue;
-                    try{long days=ChronoUnit.DAYS.between(LocalDate.now(),LocalDate.parse(expiry));if(days>=0&&days<=7)count++;}catch(Exception ignored){}
+                    long days=ExpiryStatus.days(expiry,LocalDate.now());if(ExpiryStatus.approaching(days,threshold))count++;
                 }
             }
             NotificationManager nm=c.getSystemService(NotificationManager.class);
             if(count==0){nm.cancel(110);return Result.success();}
             nm.createNotificationChannel(new NotificationChannel("expiry","Platnost poukazů",NotificationManager.IMPORTANCE_DEFAULT));
             PendingIntent intent=PendingIntent.getActivity(c,110,new Intent(c,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-            nm.notify(110,new Notification.Builder(c,"expiry").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Poukazy a kupony končí").setContentText("Počet nevyužitých záznamů s platností do 7 dnů: "+count).setAutoCancel(true).setContentIntent(intent).setVisibility(Notification.VISIBILITY_PRIVATE).build());
+            nm.notify(110,new Notification.Builder(c,"expiry").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Poukazy a kupony končí").setContentText("Počet nevyužitých záznamů s platností do "+threshold+" dnů: "+count).setAutoCancel(true).setContentIntent(intent).setVisibility(Notification.VISIBILITY_PRIVATE).build());
             return Result.success();
         }catch(Exception e){return Result.retry();}
     }

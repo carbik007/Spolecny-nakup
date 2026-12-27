@@ -70,7 +70,7 @@ public class MainActivity extends Activity {
     private Button btn(String text,boolean primary,Runnable action){
         Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextSize(15);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
         b.setPadding(dp(13),dp(8),dp(13),dp(8));b.setTextColor(primary?Color.WHITE:DARK);
-        b.setBackground(shape(primary?GREEN:Color.WHITE,10,primary?0:LINE));b.setOnClickListener(v->action.run());return b;
+        b.setBackground(shape(primary?GREEN:Color.WHITE,8,primary?0:LINE));b.setOnClickListener(v->action.run());return b;
     }
     private void weighted(LinearLayout r,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(0,0,dp(6),0);r.addView(v,p);}
     private LinearLayout card(LinearLayout into){LinearLayout c=column();pad(c,14);c.setBackground(shape(Color.WHITE,12,LINE));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,0,0,dp(9));into.addView(c,p);return c;}
@@ -85,7 +85,7 @@ public class MainActivity extends Activity {
         if(!name.isEmpty()&&db!=null)bar.addView(btn("⚙",false,this::settings));
         root.addView(bar);
         status=txt("",12,GRAY,false);root.addView(status);gap(root,10);updateStatus();
-        ScrollView s=new ScrollView(this);s.setFillViewport(false);body=column();s.addView(body);root.addView(s,new LinearLayout.LayoutParams(-1,0,1));
+        ScrollView s=new ScrollView(this);mainScroll=s;s.setFillViewport(false);body=column();s.addView(body);root.addView(s,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
     }
     private void updateStatus(){if(status!=null)status.setText(db==null?"":(name.isEmpty()?"":name+"  •  ")+((pending||(basketId!=null&&itemPending))?"Čeká na synchronizaci":(cache||(basketId!=null&&itemCache))?"Offline / místní data":basketsLoaded&&(basketId==null||itemsLoaded)?"Synchronizováno":"Připojování…"));}
@@ -146,21 +146,151 @@ public class MainActivity extends Activity {
     private CollectionReference itemRef(String id){return basketRef(id).collection("items");}
     @SuppressWarnings("unchecked") private List<String> stores(DocumentSnapshot d){List<String> r=new ArrayList<>();Object v=d.get("stores");if(v instanceof List)for(Object x:(List<?>)v)if(x instanceof String&&!r.contains(x))r.add((String)x);for(DocumentSnapshot it:items){String s=str(it,"store");if(!s.isEmpty()&&!r.contains(s))r.add(s);}if(r.stream().noneMatch(x->x.equalsIgnoreCase("IKEA")))r.add("IKEA");return r;}
     private void goHome(){closeWalletListener();walletOpen=false;if(itemsListener!=null){itemsListener.remove();itemsListener=null;}basketId=null;store=null;history=false;items.clear();renderHome();}
-    private void renderHome(){
-        shell("Společný nákup",false);updateStatus();
-        LinearLayout fixed=card(body);fixed.addView(txt("Věrnostní karty, poukazy a kupony",20,DARK,true));gap(fixed,8);
-        LinearLayout visibility=row();weighted(visibility,btn("Soukromé",false,()->openWallet(false)));weighted(visibility,btn("Sdílené",false,()->openWallet(true)));fixed.addView(visibility);
-        gap(body,10);TextView h=txt("Nákupní košíky",20,DARK,true);body.addView(h);gap(body,10);
-        LinearLayout controls=row();weighted(controls,btn("+ Nový košík",true,this::newBasket));weighted(controls,btn("Připojit se",false,this::joinBasket));body.addView(controls);gap(body,14);
-        if(baskets.stream().noneMatch(d->!walletScope(d))) {LinearLayout c=card(body);c.addView(txt(basketsLoaded?"Zatím nemáte žádný košík":"Načítám košíky…",18,DARK,true));c.addView(txt("Vytvořte soukromý nebo sdílený košík, případně zadejte pozvánkový kód.",14,GRAY,false));}
-        for(DocumentSnapshot d:baskets){
-            if(walletScope(d))continue;
-            LinearLayout c=card(body);LinearLayout r=row();LinearLayout l=column();l.addView(txt(str(d,"name"),20,DARK,true));
-            List<?> members=(List<?>)d.get("memberIds");l.addView(txt(yes(d,"deleting")?"Probíhá mazání":yes(d,"shared")?"Sdílený • "+(members==null?0:members.size())+" členů":"Soukromý • pouze já",13,GRAY,false));
-            r.addView(l,new LinearLayout.LayoutParams(0,-2,1));Button more=btn(yes(d,"deleting")?"Dokončit":"⋮",false,()->basketMenu(d));
-            more.setContentDescription("Možnosti košíku "+str(d,"name"));r.addView(more);c.addView(r);
-            c.setOnClickListener(v->{if(yes(d,"deleting"))basketMenu(d);else openBasket(d.getId());});c.setFocusable(true);
+    private final Map<String,ListenerRegistration> homeItemListeners=new HashMap<>(),homeWalletListeners=new HashMap<>();
+    private final Map<String,List<DocumentSnapshot>> homeItems=new HashMap<>(),homeWallet=new HashMap<>();
+    private final Map<String,SnapshotMetadata> homeItemMeta=new HashMap<>(),homeWalletMeta=new HashMap<>();
+    private final Set<String> homeItemErrors=new HashSet<>(),homeWalletErrors=new HashSet<>();
+    private boolean homeVisible=false;
+    private ScrollView mainScroll;
+    private boolean isHome(){return homeVisible&&!walletOpen&&basketId==null&&!isFinishing()&&!isDestroyed();}
+    private void closeDashboard(){
+        homeVisible=false;
+        for(ListenerRegistration r:homeItemListeners.values())r.remove();
+        for(ListenerRegistration r:homeWalletListeners.values())r.remove();
+        homeItemListeners.clear();homeWalletListeners.clear();homeItems.clear();homeWallet.clear();
+        homeItemMeta.clear();homeWalletMeta.clear();homeItemErrors.clear();homeWalletErrors.clear();
+    }
+    private void syncDashboard(){
+        if(!isHome())return;
+        Set<String> wantedItems=new HashSet<>(),wantedWallet=new HashSet<>();
+        for(DocumentSnapshot b:baskets)if(!yes(b,"deleting")){
+            wantedWallet.add(b.getId());if(!walletScope(b))wantedItems.add(b.getId());
         }
+        syncHomeCollection(wantedItems,true);syncHomeCollection(wantedWallet,false);
+    }
+    private void syncHomeCollection(Set<String> desired,boolean shopping){
+        Map<String,ListenerRegistration> listeners=shopping?homeItemListeners:homeWalletListeners;
+        Map<String,List<DocumentSnapshot>> documents=shopping?homeItems:homeWallet;
+        Map<String,SnapshotMetadata> metadata=shopping?homeItemMeta:homeWalletMeta;
+        Set<String> errors=shopping?homeItemErrors:homeWalletErrors;
+        for(String id:new ArrayList<>(listeners.keySet()))if(!desired.contains(id)){
+            listeners.remove(id).remove();documents.remove(id);metadata.remove(id);errors.remove(id);
+        }
+        for(String id:desired)if(!listeners.containsKey(id)){
+            Query query=shopping?itemRef(id).whereEqualTo("archived",false):walletRef(id).whereEqualTo("used",false);
+            ListenerRegistration registration=query.addSnapshotListener(MetadataChanges.INCLUDE,(snap,error)->{
+                DocumentSnapshot b=findBasket(id);
+                if(!isHome()||b==null||yes(b,"deleting")||shopping&&walletScope(b)||!listeners.containsKey(id))return;
+                if(error!=null){documents.remove(id);metadata.remove(id);errors.add(id);}
+                else if(snap!=null){documents.put(id,snap.getDocuments());metadata.put(id,snap.getMetadata());errors.remove(id);}
+                renderHome();
+            });
+            listeners.put(id,registration);
+        }
+    }
+    private int expiryDays(){return ExpiryStatus.threshold(prefs.getInt("expiry_days",ExpiryStatus.DEFAULT_DAYS));}
+    private int expiryColor(long days){
+        switch(ExpiryStatus.severity(days)){case -1:return GRAY;case 3:return Color.rgb(174,38,38);case 2:return Color.rgb(164,78,20);case 1:return Color.rgb(125,93,13);default:return GREEN;}
+    }
+    private int expiryBackground(long days){
+        switch(ExpiryStatus.severity(days)){case -1:return Color.rgb(235,238,235);case 3:return Color.rgb(253,231,231);case 2:return Color.rgb(255,235,215);case 1:return Color.rgb(255,243,216);default:return Color.rgb(231,239,232);}
+    }
+    private TextView chip(String label,int color,int bg){TextView t=txt(label,12,color,true);t.setPadding(dp(9),dp(5),dp(9),dp(5));t.setBackground(shape(bg,8,0));t.setGravity(Gravity.CENTER);return t;}
+    private ImageView dashboardIcon(int resource){
+        ImageView icon=new ImageView(this);icon.setImageResource(resource);icon.setPadding(dp(10),dp(10),dp(10),dp(10));icon.setBackground(shape(Color.rgb(231,239,232),10,0));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(44),dp(44));lp.setMargins(0,0,dp(11),0);icon.setLayoutParams(lp);return icon;
+    }
+    private long timestampMillis(DocumentSnapshot d,String field){com.google.firebase.Timestamp t=d.getTimestamp(field);return t==null?0:t.toDate().getTime();}
+    private long activityTime(DocumentSnapshot b){
+        long latest=timestampMillis(b,"createdAt");
+        List<DocumentSnapshot> rows=homeItems.get(b.getId());if(rows!=null)for(DocumentSnapshot entry:rows)latest=Math.max(latest,Math.max(timestampMillis(entry,"createdAt"),timestampMillis(entry,"doneAt")));
+        return Math.max(latest,prefs.getLong("basket_opened_"+b.getId(),0));
+    }
+    private List<DocumentSnapshot> dashboardEntries(DocumentSnapshot b){return homeItems.getOrDefault(b.getId(),Collections.emptyList());}
+    private void showBasketCard(DocumentSnapshot d){
+        List<DocumentSnapshot> entries=dashboardEntries(d);int total=entries.size(),done=0;Set<String> shops=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for(DocumentSnapshot entry:entries){if(yes(entry,"done"))done++;String sh=str(entry,"store");if(!sh.isEmpty())shops.add(sh);}
+        LinearLayout c=card(body);LinearLayout r=row();r.addView(dashboardIcon(R.drawable.ic_basket_outline));LinearLayout info=column();info.addView(txt(str(d,"name"),18,DARK,true));
+        List<?> members=(List<?>)d.get("memberIds");String subtitle=yes(d,"deleting")?"Probíhá mazání":yes(d,"shared")?"Sdílený · "+(members==null?0:members.size())+" členů":"Soukromý";
+        if(!shops.isEmpty())subtitle+=" · "+String.join(" · ",shops);TextView sub=txt(subtitle,12,GRAY,false);sub.setMaxLines(2);info.addView(sub);
+        r.addView(info,new LinearLayout.LayoutParams(0,-2,1));Button more=btn(yes(d,"deleting")?"Dokončit":"⋮",false,()->basketMenu(d));more.setContentDescription("Možnosti košíku "+str(d,"name"));
+        if(!yes(d,"deleting"))r.addView(more,new LinearLayout.LayoutParams(dp(40),dp(44)));else r.addView(more);c.addView(r);
+        if(!yes(d,"deleting")){
+            gap(c,9);LinearLayout progressRow=row();String label=homeItemErrors.contains(d.getId())?"Položky nelze načíst":!homeItems.containsKey(d.getId())?"Načítám položky…":total==0?"Prázdný košík":done+" z "+total+" položek nakoupeno";
+            progressRow.addView(txt(label,13,GRAY,false),new LinearLayout.LayoutParams(0,-2,1));
+            if(total>0){progressRow.addView(txt((total-done)+" zbývá",13,GREEN,true));}
+            c.addView(progressRow);
+            if(total>0){
+                ProgressBar p=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);p.setMax(total);p.setProgress(done);p.setProgressTintList(ColorStateList.valueOf(Color.rgb(85,134,107)));p.setProgressBackgroundTintList(ColorStateList.valueOf(Color.rgb(232,236,232)));c.addView(p,new LinearLayout.LayoutParams(-1,dp(10)));
+            }
+        }
+        c.setOnClickListener(v->{if(yes(d,"deleting"))basketMenu(d);else openBasket(d.getId());});c.setFocusable(true);
+    }
+    private void showWalletDashboard(){
+        List<DocumentSnapshot> approaching=new ArrayList<>();int expired=0;
+        for(List<DocumentSnapshot> rows:homeWallet.values())for(DocumentSnapshot d:rows){
+            if(yes(d,"used")||"loyalty".equals(str(d,"type")))continue;
+            long days=remainingDays(str(d,"expiry"));if(ExpiryStatus.approaching(days,expiryDays()))approaching.add(d);else if(days<0)expired++;
+        }
+        approaching.sort(Comparator.comparingLong((DocumentSnapshot d)->remainingDays(str(d,"expiry"))).thenComparing(d->str(d,"title"),String.CASE_INSENSITIVE_ORDER));
+        LinearLayout c=card(body);LinearLayout r=row();r.addView(dashboardIcon(R.drawable.ic_wallet_outline));
+        LinearLayout info=column();info.addView(txt("Věrnostní karty a kupony",18,DARK,true));info.addView(txt("Poukazy · soukromé i sdílené",13,GRAY,false));r.addView(info,new LinearLayout.LayoutParams(0,-2,1));
+        r.addView(txt("›",27,GREEN,true));c.addView(r);r.setOnClickListener(v->chooseWalletScope());
+        gap(c,8);LinearLayout scopes=row();weighted(scopes,btn("Soukromé",false,()->openWallet(false)));weighted(scopes,btn("Sdílené",false,()->openWallet(true)));c.addView(scopes);
+        if(!approaching.isEmpty()){
+            gap(c,10);LinearLayout alert=column();pad(alert,10);alert.setBackground(shape(Color.rgb(255,243,216),9,0));
+            LinearLayout heading=row();heading.addView(txt("!  Blíží se konec platnosti",15,Color.rgb(125,93,13),true),new LinearLayout.LayoutParams(0,-2,1));
+            heading.addView(chip(String.valueOf(approaching.size()),Color.rgb(125,93,13),Color.rgb(255,230,177)));alert.addView(heading);gap(alert,6);
+            for(int i=0;i<Math.min(3,approaching.size());i++){
+                DocumentSnapshot d=approaching.get(i);long days=remainingDays(str(d,"expiry"));
+                LinearLayout entry=row();entry.setPadding(0,dp(5),0,dp(5));LinearLayout label=column();
+                label.addView(txt(str(d,"title"),14,DARK,true));
+                DocumentSnapshot parent=findBasket(d.getReference().getParent().getParent().getId());
+                String shop=str(d,"store");String scope=parent!=null&&yes(parent,"shared")?"Sdílený":"Soukromý";
+                label.addView(txt((shop.isEmpty()?"":shop+" · ")+scope,11,GRAY,false));entry.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+                entry.addView(chip(ExpiryStatus.label(days),expiryColor(days),expiryBackground(days)));
+                entry.setOnClickListener(v->showWalletCode(d));entry.setFocusable(true);entry.setContentDescription(str(d,"title")+", "+ExpiryStatus.label(days)+", zobrazit detail");alert.addView(entry);
+            }
+            if(approaching.size()>3){gap(alert,5);alert.addView(btn("Všechna upozornění ("+approaching.size()+")",false,()->showExpiryList()));}
+            c.addView(alert);
+        }else if(!homeWalletErrors.isEmpty()){
+            c.addView(txt("Některé záznamy nelze ověřit.",13,GRAY,false));
+        }else if(basketsLoaded&&homeWalletMeta.size()>=homeWalletListeners.size()){
+            c.addView(txt("Žádné nevyužité poukazy ani kupony nekončí v následujících "+expiryDays()+" dnech.",13,GRAY,false));
+        }else c.addView(txt("Načítám platnost poukazů a kuponů…",13,GRAY,false));
+        if(expired>0){gap(c,5);TextView old=txt("Prošlé a nevyužité: "+expired,13,GRAY,true);old.setOnClickListener(v->showExpiryList());c.addView(old);}
+    }
+    private void chooseWalletScope(){
+        new AlertDialog.Builder(this).setTitle("Poukazy a karty").setItems(new String[]{"Soukromé","Sdílené"},(d,i)->openWallet(i==1)).show();
+    }
+    private void showExpiryList(){
+        List<DocumentSnapshot> list=new ArrayList<>();for(List<DocumentSnapshot> rows:homeWallet.values())for(DocumentSnapshot d:rows)if(!yes(d,"used")&&!"loyalty".equals(str(d,"type"))&&remainingDays(str(d,"expiry"))<=expiryDays())list.add(d);
+        list.sort(Comparator.comparingLong(d->remainingDays(str(d,"expiry"))));String[] labels=new String[list.size()];for(int i=0;i<list.size();i++){DocumentSnapshot d=list.get(i);labels[i]=str(d,"title")+" · "+ExpiryStatus.label(remainingDays(str(d,"expiry")));}
+        new AlertDialog.Builder(this).setTitle("Platnost poukazů a kuponů").setItems(labels,(d,i)->showWalletCode(list.get(i))).setNegativeButton("Zavřít",null).show();
+    }
+    private void renderHome(){
+        final int y=homeVisible&&mainScroll!=null?mainScroll.getScrollY():0;homeVisible=true;syncDashboard();
+        shell("Společný nákup",false);
+        boolean fromCache=cache,hasWrites=pending;
+        for(SnapshotMetadata m:homeItemMeta.values()){fromCache|=m.isFromCache();hasWrites|=m.hasPendingWrites();}
+        for(SnapshotMetadata m:homeWalletMeta.values()){fromCache|=m.isFromCache();hasWrites|=m.hasPendingWrites();}
+        boolean loaded=basketsLoaded&&homeItemMeta.size()+homeItemErrors.size()>=homeItemListeners.size()&&homeWalletMeta.size()+homeWalletErrors.size()>=homeWalletListeners.size();
+        status.setText(name+"  ·  "+(hasWrites?"Čeká na synchronizaci":fromCache?"Offline / místní data":!homeItemErrors.isEmpty()||!homeWalletErrors.isEmpty()?"Část přehledu není dostupná":loaded?"Synchronizováno":"Načítám přehled…"));
+        List<DocumentSnapshot> active=new ArrayList<>(),empty=new ArrayList<>();
+        for(DocumentSnapshot b:baskets)if(!walletScope(b)){
+            if(yes(b,"deleting")||homeItems.containsKey(b.getId())&&dashboardEntries(b).isEmpty())empty.add(b);else active.add(b);
+        }
+        Comparator<DocumentSnapshot> order=Comparator.comparingLong((DocumentSnapshot d)->activityTime(d)).reversed().thenComparing(d->str(d,"name"),String.CASE_INSENSITIVE_ORDER);
+        active.sort(order);empty.sort(order);int loadedActive=0;for(DocumentSnapshot b:active)if(!dashboardEntries(b).isEmpty())loadedActive++;
+        LinearLayout header=row();header.addView(txt("Otevřené košíky",20,DARK,true),new LinearLayout.LayoutParams(0,-2,1));if(loadedActive>0)header.addView(chip(loadedActive+" aktivní",GREEN,Color.rgb(231,239,232)));body.addView(header);gap(body,9);
+        if(active.isEmpty()){
+            LinearLayout c=card(body);c.addView(txt(basketsLoaded?"Žádný rozpracovaný nákup":"Načítám košíky…",17,DARK,true));if(basketsLoaded)c.addView(txt("Přidejte položky do košíku nebo založte nový.",13,GRAY,false));
+        }
+        for(DocumentSnapshot b:active)showBasketCard(b);
+        LinearLayout controls=row();weighted(controls,btn("+ Nový košík",true,this::newBasket));weighted(controls,btn("Připojit",false,this::joinBasket));body.addView(controls);gap(body,15);
+        showWalletDashboard();
+        if(!empty.isEmpty()){gap(body,8);body.addView(txt("Ostatní košíky",18,DARK,true));gap(body,8);for(DocumentSnapshot b:empty)showBasketCard(b);}
+        if(y>0){ScrollView scroll=mainScroll;scroll.post(()->scroll.scrollTo(0,y));}
     }
     private EditText field(String hint,String initial,int max){EditText e=new EditText(this);e.setSingleLine(true);e.setTextSize(16);e.setHint(hint);e.setText(initial);e.setSelectAllOnFocus(false);e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});return e;}
     private String value(TextView v){return v.getText().toString().trim();}
@@ -184,7 +314,7 @@ public class MainActivity extends Activity {
     }
     private void openBasket(String id){
         DocumentSnapshot target=findBasket(id);if(walletScope(target)){openWallet(yes(target,"shared"));return;}if(target!=null&&yes(target,"deleting")){basketMenu(target);return;}
-        if(itemsListener!=null)itemsListener.remove();closeWalletListener();walletOpen=false;basketId=id;store=null;history=false;itemsLoaded=false;itemCache=false;itemPending=false;items.clear();renderBasket();
+        closeDashboard();prefs.edit().putLong("basket_opened_"+id,System.currentTimeMillis()).apply();if(itemsListener!=null)itemsListener.remove();closeWalletListener();walletOpen=false;basketId=id;store=null;history=false;itemsLoaded=false;itemCache=false;itemPending=false;items.clear();renderBasket();
         itemsListener=itemRef(id).addSnapshotListener(MetadataChanges.INCLUDE,(snap,error)->{
             if(!id.equals(basketId)||isFinishing())return;if(error!=null){fail(error);return;}if(snap==null)return;
             items.clear();items.addAll(snap.getDocuments());itemCache=snap.getMetadata().isFromCache();itemPending=snap.getMetadata().hasPendingWrites();itemsLoaded=true;renderCurrent();
@@ -342,12 +472,12 @@ public class MainActivity extends Activity {
     private static final String[] WALLET_NAMES={"Dárkové poukazy","Slevové kupony","Věrnostní karty"};
     private static final String[] FORMATS={"Ručně / bez čárového kódu","EAN_13","EAN_8","CODE_128","CODE_39","UPC_A","UPC_E","QR_CODE","ITF","CODABAR","DATA_MATRIX","AZTEC","PDF_417"};
     private void openWallet(boolean shared){
-        if(itemsListener!=null){itemsListener.remove();itemsListener=null;}
+        closeDashboard();if(itemsListener!=null){itemsListener.remove();itemsListener=null;}
         basketId=null;store=null;history=false;items.clear();closeWalletListener();
         walletOpen=true;walletShared=shared;walletTab=-1;syncWalletListeners();renderWallet();
         if(!prefs.getBoolean("expiry_explained",false)){
             prefs.edit().putBoolean("expiry_explained",true).apply();
-            new AlertDialog.Builder(this).setTitle("Připomenutí platnosti").setMessage("Chcete dostávat upozornění na nevyužité poukazy a kupony, kterým zbývá nejvýše 7 dní?").setNegativeButton("Ne",null).setPositiveButton("Povolit",(d,w)->enableExpiry()).show();
+            new AlertDialog.Builder(this).setTitle("Připomenutí platnosti").setMessage("Chcete dostávat upozornění na nevyužité poukazy a kupony, kterým končí platnost? Předstih lze změnit v nastavení.").setNegativeButton("Ne",null).setPositiveButton("Povolit",(d,w)->enableExpiry()).show();
         }
     }
     private void syncWalletListeners(){
@@ -449,7 +579,7 @@ public class MainActivity extends Activity {
             }).addOnFailureListener(this,e->{if(manual)fail(e);else migrationChecked.remove(b.getId());});
         }).addOnFailureListener(this,e->{if(manual)fail(e);else migrationChecked.remove(b.getId());});
     }
-    private static long remainingDays(String date){if(date.isEmpty())return Long.MAX_VALUE;try{return java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(),java.time.LocalDate.parse(date));}catch(Exception e){return Long.MAX_VALUE;}}
+    private static long remainingDays(String date){return ExpiryStatus.days(date,java.time.LocalDate.now());}
     private void renderWallet(){
         if(!walletOpen)return;
         shell("Poukazy a karty",true);status.setText((walletShared?"Sdílené":"Soukromé")+" · "+(walletPending?"Čeká na synchronizaci":walletCache?"Offline":!walletErrors.isEmpty()?"Některé záznamy nelze načíst":walletLoaded?"Synchronizováno":"Načítání"));
@@ -468,7 +598,7 @@ public class MainActivity extends Activity {
             if(!str(d,"amount").isEmpty())info.addView(txt(str(d,"amount"),17,GREEN,true));
             String expiry=str(d,"expiry");long days=remainingDays(expiry);
             if(yes(d,"used"))info.addView(txt("Využito",14,GRAY,true));
-            else if(!expiry.isEmpty())info.addView(txt("Platnost do "+expiry+" · "+(days<0?"Prošlé":days==0?"Končí dnes":"Zbývá "+days+" dní"),14,days<=7?Color.rgb(170,67,26):GREEN,true));
+            else if(!expiry.isEmpty()){TextView validity=txt("Platnost do "+expiry+" · "+ExpiryStatus.label(days),13,expiryColor(days),true);validity.setPadding(dp(6),dp(4),dp(6),dp(4));validity.setBackground(shape(expiryBackground(days),6,0));info.addView(validity);}
             if(!str(d,"note").isEmpty())info.addView(txt(str(d,"note"),14,GRAY,false));
             r.addView(info,new LinearLayout.LayoutParams(0,-2,1));if(!str(d,"photo").isEmpty())r.addView(thumbnail(str(d,"photo"),65));r.addView(btn("⋮",false,()->walletMenu(d)));c.addView(r);
             if(!str(d,"code").isEmpty()||!str(d,"photo").isEmpty()){gap(c,8);c.addView(btn("Zobrazit kód / kartu",false,()->showWalletCode(d)));}
@@ -529,6 +659,11 @@ public class MainActivity extends Activity {
     }
     private void showWalletCode(DocumentSnapshot d){
         LinearLayout l=column();pad(l,16);String code=str(d,"code"),fmt=str(d,"format");
+        String shop=str(d,"store");if(!shop.isEmpty())l.addView(txt(shop,15,GRAY,false));
+        if(!str(d,"amount").isEmpty())l.addView(txt(str(d,"amount"),20,GREEN,true));
+        String expiry=str(d,"expiry");long days=remainingDays(expiry);if(yes(d,"used"))l.addView(chip("Využito",GRAY,Color.rgb(235,238,235)));
+        else if(!expiry.isEmpty()){l.addView(txt("Platnost do "+expiry+" · "+ExpiryStatus.label(days),15,expiryColor(days),true));}
+        if(!str(d,"note").isEmpty())l.addView(txt(str(d,"note"),14,GRAY,false));gap(l,8);
         if(!code.isEmpty()){
             android.graphics.Bitmap bitmap=barcode(code,fmt);
             if(bitmap!=null){ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setAdjustViewBounds(true);image.setBackgroundColor(Color.WHITE);l.addView(image,new LinearLayout.LayoutParams(-1,-2));}
@@ -536,7 +671,7 @@ public class MainActivity extends Activity {
             l.addView(btn("Kopírovat kód",false,()->{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Kód",code));toast("Zkopírováno");}));
         }
         if(!str(d,"photo").isEmpty()){gap(l,8);ImageView img=new ImageView(this);img.setImageBitmap(Photos.bitmap(str(d,"photo")));img.setAdjustViewBounds(true);img.setOnClickListener(v->photos.show(str(d,"photo")));l.addView(img);}
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(str(d,"title")).setView(scrollForm(l)).setPositiveButton("Zavřít",null).create();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(str(d,"title")).setView(scrollForm(l)).setNeutralButton("Upravit",(x,w)->editWallet(d)).setPositiveButton("Zavřít",null).create();
         dialog.show();Window window=dialog.getWindow();if(window!=null){WindowManager.LayoutParams params=window.getAttributes();params.screenBrightness=1f;window.setAttributes(params);}
     }
     private void enableExpiry(){
@@ -546,7 +681,17 @@ public class MainActivity extends Activity {
         ExpiryWorker.schedule(this);
     }
     private void expirySettings(){
-        new AlertDialog.Builder(this).setTitle("Upozornění na expiraci").setMessage("Denní upozornění na platné, nevyužité poukazy a kupony s nejvýše 7 dny do konce platnosti.").setNegativeButton("Vypnout",(d,w)->{prefs.edit().putBoolean("expiry_notifications",false).apply();androidx.work.WorkManager.getInstance(this).cancelUniqueWork("expiry");}).setPositiveButton("Zapnout",(d,w)->enableExpiry()).show();
+        LinearLayout form=column();pad(form,20);form.addView(txt("Upozornit před vypršením platnosti",16,DARK,true));
+        int[] days={3,7,14,30};String[] labels={"3 dny","7 dní","14 dní","30 dní"};RadioGroup options=new RadioGroup(this);
+        for(int i=0;i<days.length;i++){RadioButton option=new RadioButton(this);option.setId(View.generateViewId());option.setText(labels[i]);option.setTag(days[i]);options.addView(option);if(days[i]==expiryDays())options.check(option.getId());}
+        form.addView(options);gap(form,8);CheckBox notifications=new CheckBox(this);notifications.setText("Denní upozornění Androidu");notifications.setChecked(prefs.getBoolean("expiry_notifications",false));form.addView(notifications);
+        form.addView(txt("Upozornění na úvodní obrazovce zůstávají viditelná i při vypnutých oznámeních telefonu.",13,GRAY,false));
+        new AlertDialog.Builder(this).setTitle("Upozornění na expiraci").setView(form).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(d,w)->{
+            View selected=options.findViewById(options.getCheckedRadioButtonId());int threshold=selected==null?7:(Integer)selected.getTag();
+            prefs.edit().putInt("expiry_days",threshold).putBoolean("expiry_notifications",notifications.isChecked()).apply();
+            if(notifications.isChecked())enableExpiry();else {androidx.work.WorkManager.getInstance(this).cancelUniqueWork("expiry");getSystemService(NotificationManager.class).cancel(110);}
+            if(isHome())renderHome();else if(walletOpen)renderWallet();
+        }).show();
     }
     private boolean updateInProgress=false;
     private static int compareVersions(String a,String b) {
@@ -606,7 +751,8 @@ public class MainActivity extends Activity {
         if(requestCode==PICK_CONFIG){try(InputStream in=getContentResolver().openInputStream(data.getData())){connect(readLimited(in));}catch(Exception e){showConfig("Soubor se nepodařilo načíst.");}}
         else if(requestCode==SPEECH&&speechTarget!=null){ArrayList<String> matches=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);if(matches!=null&&!matches.isEmpty())speechTarget.setText(matches.get(0));speechTarget=null;}
     }
+    @Override protected void onResume(){super.onResume();if(isHome())renderHome();else if(walletOpen)renderWallet();}
     @Override public void onBackPressed(){if(walletOpen||basketId!=null)backScreen();else super.onBackPressed();}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);photos.permission(code,results);}
-    @Override protected void onDestroy(){if(basketsListener!=null)basketsListener.remove();if(itemsListener!=null)itemsListener.remove();closeWalletListener();super.onDestroy();}
+    @Override protected void onDestroy(){if(basketsListener!=null)basketsListener.remove();if(itemsListener!=null)itemsListener.remove();closeWalletListener();closeDashboard();super.onDestroy();}
 }
