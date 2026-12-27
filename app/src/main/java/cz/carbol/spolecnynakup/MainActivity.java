@@ -200,6 +200,40 @@ public class MainActivity extends Activity {
         ImageView icon=new ImageView(this);icon.setImageResource(resource);icon.setPadding(dp(10),dp(10),dp(10),dp(10));icon.setBackground(shape(Color.rgb(231,239,232),10,0));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(44),dp(44));lp.setMargins(0,0,dp(11),0);icon.setLayoutParams(lp);return icon;
     }
+    private int shopLogo(String shop){
+        String key=java.text.Normalizer.normalize(shop==null?"":shop.trim().toLowerCase(Locale.ROOT),java.text.Normalizer.Form.NFD).replaceAll("\\p{M}","");
+        switch(key){
+            case "albert":return R.drawable.shop_albert;
+            case "billa":return R.drawable.shop_billa;
+            case "drogerie":return R.drawable.shop_drogerie;
+            case "globus":return R.drawable.shop_globus;
+            case "ikea":return R.drawable.shop_ikea;
+            case "kaufland":return R.drawable.shop_kaufland;
+            case "lidl":return R.drawable.shop_lidl;
+            case "penny":case "penny market":return R.drawable.shop_penny;
+            case "tesco":return R.drawable.shop_tesco;
+            default:return R.drawable.ic_store_outline;
+        }
+    }
+    private ImageView shopImage(String shop,int size){
+        ImageView img=new ImageView(this);img.setImageResource(shopLogo(shop));img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setPadding(dp(3),dp(3),dp(3),dp(3));img.setBackground(shape(Color.WHITE,6,LINE));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(size),dp(size));lp.setMargins(0,0,dp(7),0);img.setLayoutParams(lp);
+        img.setContentDescription(shop);img.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);return img;
+    }
+    private void shopDrawable(TextView view,String shop,int size){
+        android.graphics.drawable.Drawable logo=getDrawable(shopLogo(shop)).mutate();
+        android.graphics.drawable.LayerDrawable tile=new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{shape(Color.WHITE,5,0),logo});
+        tile.setLayerInset(1,dp(2),dp(2),dp(2),dp(2));tile.setBounds(0,0,dp(size),dp(size));
+        view.setCompoundDrawablesRelative(tile,null,null,null);view.setCompoundDrawablePadding(dp(7));
+    }
+    private ArrayAdapter<String> shopAdapter(List<String> shops,int layout){
+        return new ArrayAdapter<String>(this,layout,new ArrayList<>(shops)){
+            private View decorate(View v,int position){if(v instanceof TextView){TextView t=(TextView)v;shopDrawable(t,getItem(position),32);t.setMinHeight(dp(44));}return v;}
+            @Override public View getView(int position,View convertView,android.view.ViewGroup parent){return decorate(super.getView(position,convertView,parent),position);}
+            @Override public View getDropDownView(int position,View convertView,android.view.ViewGroup parent){return decorate(super.getDropDownView(position,convertView,parent),position);}
+        };
+    }
     private long timestampMillis(DocumentSnapshot d,String field){com.google.firebase.Timestamp t=d.getTimestamp(field);return t==null?0:t.toDate().getTime();}
     private long activityTime(DocumentSnapshot b){
         long latest=timestampMillis(b,"createdAt");
@@ -210,11 +244,15 @@ public class MainActivity extends Activity {
     private void showBasketCard(DocumentSnapshot d){
         List<DocumentSnapshot> entries=dashboardEntries(d);int total=entries.size(),done=0;Set<String> shops=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for(DocumentSnapshot entry:entries){if(yes(entry,"done"))done++;String sh=str(entry,"store");if(!sh.isEmpty())shops.add(sh);}
-        LinearLayout c=card(body);LinearLayout r=row();r.addView(dashboardIcon(R.drawable.ic_basket_outline));LinearLayout info=column();info.addView(txt(str(d,"name"),18,DARK,true));
+        LinearLayout c=card(body);LinearLayout r=row();r.addView(shops.size()==1?shopImage(shops.iterator().next(),44):dashboardIcon(R.drawable.ic_basket_outline));LinearLayout info=column();info.addView(txt(str(d,"name"),18,DARK,true));
         List<?> members=(List<?>)d.get("memberIds");String subtitle=yes(d,"deleting")?"Probíhá mazání":yes(d,"shared")?"Sdílený · "+(members==null?0:members.size())+" členů":"Soukromý";
         if(!shops.isEmpty())subtitle+=" · "+String.join(" · ",shops);TextView sub=txt(subtitle,12,GRAY,false);sub.setMaxLines(2);info.addView(sub);
         r.addView(info,new LinearLayout.LayoutParams(0,-2,1));Button more=btn(yes(d,"deleting")?"Dokončit":"⋮",false,()->basketMenu(d));more.setContentDescription("Možnosti košíku "+str(d,"name"));
         if(!yes(d,"deleting"))r.addView(more,new LinearLayout.LayoutParams(dp(40),dp(44)));else r.addView(more);c.addView(r);
+        if(shops.size()>1){
+            gap(c,6);LinearLayout marks=row();int count=0;for(String sh:shops){if(count++>=6)break;marks.addView(shopImage(sh,32));}
+            if(shops.size()>6)marks.addView(txt("+"+(shops.size()-6),12,GRAY,true));c.addView(marks);
+        }
         if(!yes(d,"deleting")){
             gap(c,9);LinearLayout progressRow=row();String label=homeItemErrors.contains(d.getId())?"Položky nelze načíst":!homeItems.containsKey(d.getId())?"Načítám položky…":total==0?"Prázdný košík":done+" z "+total+" položek nakoupeno";
             progressRow.addView(txt(label,13,GRAY,false),new LinearLayout.LayoutParams(0,-2,1));
@@ -246,7 +284,7 @@ public class MainActivity extends Activity {
                 LinearLayout entry=row();entry.setPadding(0,dp(5),0,dp(5));LinearLayout label=column();
                 label.addView(txt(str(d,"title"),14,DARK,true));
                 DocumentSnapshot parent=findBasket(d.getReference().getParent().getParent().getId());
-                String shop=str(d,"store");String scope=parent!=null&&yes(parent,"shared")?"Sdílený":"Soukromý";
+                String shop=str(d,"store");if(!shop.isEmpty())entry.addView(shopImage(shop,28));String scope=parent!=null&&yes(parent,"shared")?"Sdílený":"Soukromý";
                 label.addView(txt((shop.isEmpty()?"":shop+" · ")+scope,11,GRAY,false));entry.addView(label,new LinearLayout.LayoutParams(0,-2,1));
                 entry.addView(chip(ExpiryStatus.label(days),expiryColor(days),expiryBackground(days)));
                 entry.setOnClickListener(v->showWalletCode(d));entry.setFocusable(true);entry.setContentDescription(str(d,"title")+", "+ExpiryStatus.label(days)+", zobrazit detail");alert.addView(entry);
@@ -332,7 +370,7 @@ public class MainActivity extends Activity {
         List<String> labels=new ArrayList<>();labels.add("Všechny");
         for(String sh:shops){long count=items.stream().filter(it->!yes(it,"archived")&&!yes(it,"done")&&sh.equals(str(it,"store"))).count();labels.add(sh+"  ("+count+")");}
         HorizontalScrollView hs=new HorizontalScrollView(this);hs.setHorizontalScrollBarEnabled(false);LinearLayout chips=row();
-        for(int i=0;i<labels.size();i++){String selected=i==0?null:shops.get(i-1);Button b=btn(labels.get(i),Objects.equals(store,selected),()->{store=selected;renderBasket();}); LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.setMargins(0,0,dp(6),0);chips.addView(b,p);}hs.addView(chips);body.addView(hs);gap(body,13);
+        for(int i=0;i<labels.size();i++){String selected=i==0?null:shops.get(i-1);Button b=btn(labels.get(i),Objects.equals(store,selected),()->{store=selected;renderBasket();});if(selected!=null)shopDrawable(b,selected,32); LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.setMargins(0,0,dp(6),0);chips.addView(b,p);}hs.addView(chips);body.addView(hs);gap(body,13);
         List<DocumentSnapshot> visible=new ArrayList<>();
         for(DocumentSnapshot it:items)if(yes(it,"archived")==history&&(store==null||store.equals(str(it,"store"))))visible.add(it);
         visible.sort(Comparator.comparing((DocumentSnapshot it)->yes(it,"done")).thenComparing(it->str(it,"store"),String.CASE_INSENSITIVE_ORDER).thenComparing(it->str(it,"name"),String.CASE_INSENSITIVE_ORDER));
@@ -349,7 +387,7 @@ public class MainActivity extends Activity {
         if(!history){CheckBox check=new CheckBox(this);check.setButtonTintList(ColorStateList.valueOf(GREEN));check.setContentDescription("Zakoupeno: "+str(it,"name"));check.setChecked(done);r.addView(check,new LinearLayout.LayoutParams(dp(43),dp(48)));check.setOnCheckedChangeListener((b,v)->{
             Map<String,Object> changes=new HashMap<>();changes.put("done",v);changes.put("doneBy",v?name:"");changes.put("doneAt",v?FieldValue.serverTimestamp():null);itemRef(id).document(it.getId()).update(changes).addOnFailureListener(this,this::fail);});}
         LinearLayout info=column();TextView n=txt(str(it,"name")+(str(it,"quantity").isEmpty()?"":"  ·  "+str(it,"quantity")),19,done?GRAY:DARK,true);if(done&&!history)n.setPaintFlags(n.getPaintFlags()|Paint.STRIKE_THRU_TEXT_FLAG);info.addView(n);
-        String sub=str(it,"store")+" · "+str(it,"author");if(done&&!str(it,"doneBy").isEmpty())sub+=" · koupil(a) "+str(it,"doneBy");info.addView(txt(sub,12,GRAY,false));if(!str(it,"note").isEmpty())info.addView(txt(str(it,"note"),14,GRAY,false));
+        String sub=str(it,"store")+" · "+str(it,"author");if(done&&!str(it,"doneBy").isEmpty())sub+=" · koupil(a) "+str(it,"doneBy");TextView itemSub=txt(sub,12,GRAY,false);shopDrawable(itemSub,str(it,"store"),24);info.addView(itemSub);if(!str(it,"note").isEmpty())info.addView(txt(str(it,"note"),14,GRAY,false));
         if(history){com.google.firebase.Timestamp tm=it.getTimestamp("archivedAt");if(tm!=null)info.addView(txt(java.text.DateFormat.getDateInstance().format(tm.toDate()),12,GRAY,false));}
         r.addView(info,new LinearLayout.LayoutParams(0,-2,1));if(!str(it,"photo").isEmpty())r.addView(thumbnail(str(it,"photo"),56));Button more=btn(history?"＋":"⋮",false,()->{if(history)repeatItem(id,it);else itemMenu(id,it);});more.setContentDescription(history?"Znovu přidat položku":"Možnosti položky");r.addView(more,new LinearLayout.LayoutParams(dp(46),dp(47)));c.addView(r);
         info.setOnClickListener(v->{if(history)repeatItem(id,it);else editItem(id,it);});
@@ -360,7 +398,7 @@ public class MainActivity extends Activity {
         LinearLayout form=column();pad(form,20);AutoCompleteTextView n=new AutoCompleteTextView(this);n.setHint("Co koupit?");n.setTextSize(17);n.setSingleLine(true);n.setFilters(new InputFilter[]{new InputFilter.LengthFilter(150)});n.setText(it==null?"":str(it,"name"));LinkedHashSet<String> suggestions=new LinkedHashSet<>();for(DocumentSnapshot v:items)suggestions.add(str(v,"name"));n.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_dropdown_item_1line,new ArrayList<>(suggestions)));n.setThreshold(1);
         LinearLayout nr=row();nr.addView(n,new LinearLayout.LayoutParams(0,-2,1));nr.addView(btn("Diktovat",false,()->voice(n)));form.addView(nr);
         EditText quantity=field("Množství (např. 2 ks)",it==null?"":str(it,"quantity"),50), note=field("Poznámka",it==null?"":str(it,"note"),300);form.addView(quantity);form.addView(note);gap(form,8);form.addView(txt("Obchod",13,GRAY,true));
-        Spinner spinner=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,shops);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(adapter);String initial=it==null?store:str(it,"store");if(initial!=null&&shops.contains(initial))spinner.setSelection(shops.indexOf(initial));form.addView(spinner);
+        Spinner spinner=new Spinner(this);ArrayAdapter<String> adapter=shopAdapter(shops,android.R.layout.simple_spinner_item);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(adapter);String initial=it==null?store:str(it,"store");if(initial!=null&&shops.contains(initial))spinner.setSelection(shops.indexOf(initial));form.addView(spinner);
         String[] photo={it==null?"":str(it,"photo")};photoField(form,photo);
         AlertDialog d=new AlertDialog.Builder(this).setTitle(it==null?"Přidat položku":"Upravit položku").setView(scrollForm(form)).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",null).create();
         d.setOnShowListener(x->d.getButton(-1).setOnClickListener(v->{String title=value(n);if(title.isEmpty()){n.setError("Zadejte položku");return;}String sh=(String)spinner.getSelectedItem();if(it==null)createItem(id,title,value(quantity),value(note),sh,photo[0]);else {Map<String,Object> changes=new HashMap<>();changes.put("name",title);changes.put("quantity",value(quantity));changes.put("note",value(note));changes.put("store",sh);changes.put("photo",photo[0]);itemRef(id).document(it.getId()).update(changes).addOnFailureListener(this,this::fail);}d.dismiss();}));d.show();
@@ -591,7 +629,7 @@ public class MainActivity extends Activity {
         entries.sort(Comparator.comparing((DocumentSnapshot d)->yes(d,"used")).thenComparingLong(d->remainingDays(str(d,"expiry"))).thenComparing(d->str(d,"title")));
         if(entries.isEmpty()){LinearLayout c=card(body);c.addView(txt(walletLoaded?"Zatím žádné položky":"Načítám…",17,DARK,true));}
         for(DocumentSnapshot d:entries){
-            LinearLayout c=card(body);LinearLayout r=row();LinearLayout info=column();info.addView(txt(str(d,"title"),19,DARK,true));String shop=str(d,"store");if(!shop.isEmpty())info.addView(txt(shop,14,GRAY,false));
+            LinearLayout c=card(body);LinearLayout r=row();LinearLayout info=column();info.addView(txt(str(d,"title"),19,DARK,true));String shop=str(d,"store");if(!shop.isEmpty()){r.addView(shopImage(shop,44));info.addView(txt(shop,14,GRAY,false));}
             String typeLabel="gift".equals(str(d,"type"))?"Dárkový poukaz":"coupon".equals(str(d,"type"))?"Slevový kupon":"Věrnostní karta";
             if(walletTab<0)info.addView(txt(typeLabel,12,GRAY,false));
             if(walletShared){DocumentSnapshot parent=findBasket(d.getReference().getParent().getParent().getId());if(walletScope(parent))info.addView(txt("Sdíleno: "+str(parent,"name"),12,GRAY,false));else if(parent!=null)info.addView(txt("Sdílený záznam z dřívější verze",12,GRAY,false));}
@@ -621,7 +659,7 @@ public class MainActivity extends Activity {
         boolean loyalty=type.equals("loyalty");
         LinearLayout form=column();pad(form,20);
         EditText title=field("Název",item==null?"":str(item,"title"),100);
-        AutoCompleteTextView shop=new AutoCompleteTextView(this);shop.setHint("Obchod");shop.setSingleLine(true);shop.setTextSize(16);shop.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});shop.setText(item==null?"":str(item,"store"));shop.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_dropdown_item_1line,DEFAULT_STORES));shop.setThreshold(1);
+        AutoCompleteTextView shop=new AutoCompleteTextView(this);shop.setHint("Obchod");shop.setSingleLine(true);shop.setTextSize(16);shop.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});shop.setText(item==null?"":str(item,"store"));shop.setAdapter(shopAdapter(Arrays.asList(DEFAULT_STORES),android.R.layout.simple_dropdown_item_1line));shop.setThreshold(1);
         form.addView(title);form.addView(shop);
         EditText amount=field(type.equals("gift")?"Hodnota / zbývající hodnota":"Sleva (např. 20 %)",item==null?"":str(item,"amount"),80);if(!loyalty)form.addView(amount);
         String[] expiry={item==null?"":str(item,"expiry")};LinearLayout dates=row();Button date=btn(expiry[0].isEmpty()?"Platnost: bez omezení":expiry[0],false,()->{});
@@ -659,7 +697,7 @@ public class MainActivity extends Activity {
     }
     private void showWalletCode(DocumentSnapshot d){
         LinearLayout l=column();pad(l,16);String code=str(d,"code"),fmt=str(d,"format");
-        String shop=str(d,"store");if(!shop.isEmpty())l.addView(txt(shop,15,GRAY,false));
+        String shop=str(d,"store");if(!shop.isEmpty()){LinearLayout shopRow=row();shopRow.addView(shopImage(shop,48));shopRow.addView(txt(shop,15,GRAY,false));l.addView(shopRow);}
         if(!str(d,"amount").isEmpty())l.addView(txt(str(d,"amount"),20,GREEN,true));
         String expiry=str(d,"expiry");long days=remainingDays(expiry);if(yes(d,"used"))l.addView(chip("Využito",GRAY,Color.rgb(235,238,235)));
         else if(!expiry.isEmpty()){l.addView(txt("Platnost do "+expiry+" · "+ExpiryStatus.label(days),15,expiryColor(days),true));}

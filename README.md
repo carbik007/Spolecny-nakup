@@ -53,3 +53,6 @@ V nabídce ⋮ na úvodní obrazovce a Nastavení → Správa košíku může vl
 
 ## Verze 1.3.0 – přehled nákupů a expirací
 Na úvodní obrazovce jsou nejprve rozpracované nákupní košíky s obchody, počtem zakoupených a zbývajících položek a ukazatelem průběhu. Jsou řazeny podle dostupných časů vytvoření/potvrzení položek a posledního otevření na tomto telefonu; prázdné jsou přesunuty pod peněženku. Samostatná peněženka zobrazuje končící nevyužité kupony a poukazy ze soukromých i sdílených úložišť. Klepnutí otevře detail včetně kódu či fotografie. Barvy označují platnost: 0–3 dny červená, 4–7 oranžová, 8–30 žlutá, více než 30 zelená, po expiraci šedá. V Nastavení → Upozornění na expiraci lze nastavit předstih 3/7/14/30 dní a vypnout denní oznámení Androidu nezávisle na přehledu na úvodní obrazovce. Firestore Rules zůstávají stejné jako u 1.2.0.
+
+## Verze 1.3.1 – loga obchodů
+Dodaná loga Albert, Billa, Drogerie, Globus, IKEA, Kaufland, Lidl, Penny a Tesco jsou součástí APK. Zobrazují se na přehledu košíků, u výběru obchodů, položek, poukazů, kuponů a věrnostních karet včetně upozornění na expiraci. Neznámé obchody mají univerzální ikonu. Loga se načítají lokálně, i bez internetu.
