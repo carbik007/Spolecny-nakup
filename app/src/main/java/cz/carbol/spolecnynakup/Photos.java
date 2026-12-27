@@ -21,7 +21,7 @@ final class Photos {
     Photos(Activity a){activity=a;}
     void choose(Consumer<String> callback){
         receiver=callback;
-        new AlertDialog.Builder(activity).setTitle("Přidat fotografii")
+        new AppDialogs(activity).setTitle("Přidat fotografii")
             .setItems(new String[]{"Vyfotit","Vybrat z galerie"},(d,n)->{
                 if(n==0){if(activity.checkSelfPermission(android.Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)
                     activity.requestPermissions(new String[]{android.Manifest.permission.CAMERA},CAMERA_PERMISSION);
@@ -78,6 +78,6 @@ final class Photos {
     }
     static Bitmap bitmap(String encoded){try{if(encoded==null||encoded.isEmpty())return null;byte[] b=Base64.decode(encoded,Base64.DEFAULT);return BitmapFactory.decodeByteArray(b,0,b.length);}catch(Exception e){return null;}}
     static Bitmap thumbnail(String encoded,int max){try{byte[] b=Base64.decode(encoded,Base64.DEFAULT);BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(b,0,b.length,o);o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>max*2)o.inSampleSize*=2;o.inJustDecodeBounds=false;return BitmapFactory.decodeByteArray(b,0,b.length,o);}catch(Exception e){return null;}}
-    void show(String encoded){Bitmap b=bitmap(encoded);if(b==null)return;ImageView image=new ImageView(activity);image.setImageBitmap(b);image.setAdjustViewBounds(true);image.setScaleType(ImageView.ScaleType.FIT_CENTER);new AlertDialog.Builder(activity).setView(image).setPositiveButton("Zavřít",null).show();}
+    void show(String encoded){Bitmap b=bitmap(encoded);if(b==null)return;ImageView image=new ImageView(activity);image.setImageBitmap(b);image.setAdjustViewBounds(true);image.setScaleType(ImageView.ScaleType.FIT_CENTER);new AppDialogs(activity).setView(image).setPositiveButton("Zavřít",null).show();}
     private void message(String s){Toast.makeText(activity,s,Toast.LENGTH_LONG).show();}
 }

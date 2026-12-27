@@ -56,3 +56,6 @@ Na úvodní obrazovce jsou nejprve rozpracované nákupní košíky s obchody, p
 
 ## Verze 1.3.1 – loga obchodů
 Dodaná loga Albert, Billa, Drogerie, Globus, IKEA, Kaufland, Lidl, Penny a Tesco jsou součástí APK. Zobrazují se na přehledu košíků, u výběru obchodů, položek, poukazů, kuponů a věrnostních karet včetně upozornění na expiraci. Neznámé obchody mají univerzální ikonu. Loga se načítají lokálně, i bez internetu.
+
+## Verze 1.3.2 – nová ikona a modernizace rozhraní
+Schválená ikona sdíleného nákupního košíku. Jednotný vzhled dialogů, barevné primární a destruktivní akce, orámovaná sekundární tlačítka se zpětnou vazbou na stisk, modernější vstupní pole a upravené zarovnání výběru obchodů. Funkce a data zůstávají beze změny.

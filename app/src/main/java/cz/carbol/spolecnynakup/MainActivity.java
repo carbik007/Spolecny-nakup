@@ -68,9 +68,8 @@ public class MainActivity extends Activity {
     private void gap(LinearLayout l,int n){View v=new View(this);l.addView(v,new LinearLayout.LayoutParams(1,dp(n)));}
     private void pad(LinearLayout l,int n){l.setPadding(dp(n),dp(n),dp(n),dp(n));}
     private Button btn(String text,boolean primary,Runnable action){
-        Button b=new Button(this);b.setText(text);b.setAllCaps(false);b.setTextSize(15);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
-        b.setPadding(dp(13),dp(8),dp(13),dp(8));b.setTextColor(primary?Color.WHITE:DARK);
-        b.setBackground(shape(primary?GREEN:Color.WHITE,8,primary?0:LINE));b.setOnClickListener(v->action.run());return b;
+        Button b=new Button(this);b.setText(text);AppDialogs.button(b,primary?GREEN:Color.WHITE,primary?Color.WHITE:DARK,primary?0:LINE,primary);
+        b.setOnClickListener(v->action.run());return b;
     }
     private void weighted(LinearLayout r,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(0,0,dp(6),0);r.addView(v,p);}
     private LinearLayout card(LinearLayout into){LinearLayout c=column();pad(c,14);c.setBackground(shape(Color.WHITE,12,LINE));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,0,0,dp(9));into.addView(c,p);return c;}
@@ -81,8 +80,8 @@ public class MainActivity extends Activity {
         root=column();root.setBackgroundColor(BG);root.setPadding(dp(16),dp(12),dp(16),dp(8));
         LinearLayout bar=row();
         if(back){Button b=btn("‹",false,this::backScreen);b.setContentDescription("Zpět");bar.addView(b,new LinearLayout.LayoutParams(dp(46),dp(46)));}
-        TextView t=txt(title,25,DARK,true);LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(0,-2,1);pp.setMargins(back?dp(12):0,0,0,0);bar.addView(t,pp);
-        if(!name.isEmpty()&&db!=null)bar.addView(btn("⚙",false,this::settings));
+        TextView t=txt(title,23,DARK,true);LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(0,-2,1);pp.setMargins(back?dp(12):0,0,0,0);bar.addView(t,pp);
+        if(!name.isEmpty()&&db!=null){Button settings=btn("⚙",false,this::settings);settings.setContentDescription("Nastavení");settings.setTextSize(21);settings.setPadding(0,0,0,0);bar.addView(settings,new LinearLayout.LayoutParams(dp(46),dp(46)));}
         root.addView(bar);
         status=txt("",12,GRAY,false);root.addView(status);gap(root,10);updateStatus();
         ScrollView s=new ScrollView(this);mainScroll=s;s.setFillViewport(false);body=column();s.addView(body);root.addView(s,new LinearLayout.LayoutParams(-1,0,1));
@@ -229,7 +228,7 @@ public class MainActivity extends Activity {
     }
     private ArrayAdapter<String> shopAdapter(List<String> shops,int layout){
         return new ArrayAdapter<String>(this,layout,new ArrayList<>(shops)){
-            private View decorate(View v,int position){if(v instanceof TextView){TextView t=(TextView)v;shopDrawable(t,getItem(position),32);t.setMinHeight(dp(44));}return v;}
+            private View decorate(View v,int position){if(v instanceof TextView){TextView t=(TextView)v;shopDrawable(t,getItem(position),32);t.setMinHeight(dp(46));t.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);}return v;}
             @Override public View getView(int position,View convertView,android.view.ViewGroup parent){return decorate(super.getView(position,convertView,parent),position);}
             @Override public View getDropDownView(int position,View convertView,android.view.ViewGroup parent){return decorate(super.getDropDownView(position,convertView,parent),position);}
         };
@@ -299,12 +298,12 @@ public class MainActivity extends Activity {
         if(expired>0){gap(c,5);TextView old=txt("Prošlé a nevyužité: "+expired,13,GRAY,true);old.setOnClickListener(v->showExpiryList());c.addView(old);}
     }
     private void chooseWalletScope(){
-        new AlertDialog.Builder(this).setTitle("Poukazy a karty").setItems(new String[]{"Soukromé","Sdílené"},(d,i)->openWallet(i==1)).show();
+        new AppDialogs(this).setTitle("Poukazy a karty").setItems(new String[]{"Soukromé","Sdílené"},(d,i)->openWallet(i==1)).show();
     }
     private void showExpiryList(){
         List<DocumentSnapshot> list=new ArrayList<>();for(List<DocumentSnapshot> rows:homeWallet.values())for(DocumentSnapshot d:rows)if(!yes(d,"used")&&!"loyalty".equals(str(d,"type"))&&remainingDays(str(d,"expiry"))<=expiryDays())list.add(d);
         list.sort(Comparator.comparingLong(d->remainingDays(str(d,"expiry"))));String[] labels=new String[list.size()];for(int i=0;i<list.size();i++){DocumentSnapshot d=list.get(i);labels[i]=str(d,"title")+" · "+ExpiryStatus.label(remainingDays(str(d,"expiry")));}
-        new AlertDialog.Builder(this).setTitle("Platnost poukazů a kuponů").setItems(labels,(d,i)->showWalletCode(list.get(i))).setNegativeButton("Zavřít",null).show();
+        new AppDialogs(this).setTitle("Platnost poukazů a kuponů").setItems(labels,(d,i)->showWalletCode(list.get(i))).setNegativeButton("Zavřít",null).show();
     }
     private void renderHome(){
         final int y=homeVisible&&mainScroll!=null?mainScroll.getScrollY():0;homeVisible=true;syncDashboard();
@@ -330,20 +329,21 @@ public class MainActivity extends Activity {
         if(!empty.isEmpty()){gap(body,8);body.addView(txt("Ostatní košíky",18,DARK,true));gap(body,8);for(DocumentSnapshot b:empty)showBasketCard(b);}
         if(y>0){ScrollView scroll=mainScroll;scroll.post(()->scroll.scrollTo(0,y));}
     }
-    private EditText field(String hint,String initial,int max){EditText e=new EditText(this);e.setSingleLine(true);e.setTextSize(16);e.setHint(hint);e.setText(initial);e.setSelectAllOnFocus(false);e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});return e;}
+    private EditText field(String hint,String initial,int max){EditText e=new EditText(this);e.setSingleLine(true);e.setTextSize(16);e.setHint(hint);e.setText(initial);e.setSelectAllOnFocus(false);e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});AppDialogs.input(e);return e;}
+    private LinearLayout fieldBox(EditText e){LinearLayout l=column();pad(l,20);l.addView(e);return l;}
     private String value(TextView v){return v.getText().toString().trim();}
     private void newBasket(){
         LinearLayout l=column();pad(l,20);EditText n=field("Název, např. Rodina","",80);l.addView(n);
         RadioGroup g=new RadioGroup(this);RadioButton p=new RadioButton(this);p.setId(View.generateViewId());p.setText("Soukromý");g.addView(p);RadioButton s=new RadioButton(this);s.setId(View.generateViewId());s.setText("Sdílený (pozvánka)");g.addView(s);g.check(p.getId());l.addView(g);
-        AlertDialog d=new AlertDialog.Builder(this).setTitle("Nový košík").setView(l).setNegativeButton("Zrušit",null).setPositiveButton("Vytvořit",null).create();
-        d.setOnShowListener(v->d.getButton(-1).setOnClickListener(x->{String title=value(n);if(title.isEmpty()){n.setError("Zadejte název");return;}String id=UUID.randomUUID().toString().replace("-","");
+        AlertDialog d=new AppDialogs(this).setTitle("Nový košík").setView(l).setNegativeButton("Zrušit",null).setPositiveButton("Vytvořit",null).create();
+        AppDialogs.onShow(d,()->d.getButton(-1).setOnClickListener(x->{String title=value(n);if(title.isEmpty()){n.setError("Zadejte název");return;}String id=UUID.randomUUID().toString().replace("-","");
             Map<String,Object> data=new HashMap<>();data.put("name",title);data.put("kind","shopping");data.put("owner",uid);data.put("shared",g.getCheckedRadioButtonId()==s.getId());data.put("memberIds",Collections.singletonList(uid));data.put("stores",Arrays.asList(DEFAULT_STORES));data.put("createdAt",FieldValue.serverTimestamp());
             basketRef(id).set(data).addOnFailureListener(this,this::fail);d.dismiss();toast("Košík vytvořen, čeká na synchronizaci.");}));d.show();
     }
     private void joinBasket(){joinByCode(false);}
     private void joinByCode(boolean fromWallet){
         LinearLayout layout=column();pad(layout,20);EditText input=field("Pozvánkový kód","",40);layout.addView(input);
-        AlertDialog d=new AlertDialog.Builder(this).setTitle(fromWallet?"Připojit sdílenou peněženku":"Připojit se pozvánkou").setView(layout).setNegativeButton("Zrušit",null).setPositiveButton("Připojit",null).create();d.setOnShowListener(v->d.getButton(-1).setOnClickListener(c->{
+        AlertDialog d=new AppDialogs(this).setTitle(fromWallet?"Připojit sdílenou peněženku":"Připojit se pozvánkou").setView(layout).setNegativeButton("Zrušit",null).setPositiveButton("Připojit",null).create();AppDialogs.onShow(d,()->d.getButton(-1).setOnClickListener(c->{
             String id=value(input).replace("-","").replace(" ","").toLowerCase(Locale.ROOT);
             if(!id.matches("[0-9a-f]{32}")){input.setError("Zadejte celý 32znakový kód");return;}
             for(DocumentSnapshot existing:baskets)if(existing.getId().equals(id)){d.dismiss();if(fromWallet&&!walletScope(existing))toast("Tato pozvánka patří nákupnímu košíku.");else openBasket(id);return;}
@@ -392,33 +392,33 @@ public class MainActivity extends Activity {
         r.addView(info,new LinearLayout.LayoutParams(0,-2,1));if(!str(it,"photo").isEmpty())r.addView(thumbnail(str(it,"photo"),56));Button more=btn(history?"＋":"⋮",false,()->{if(history)repeatItem(id,it);else itemMenu(id,it);});more.setContentDescription(history?"Znovu přidat položku":"Možnosti položky");r.addView(more,new LinearLayout.LayoutParams(dp(46),dp(47)));c.addView(r);
         info.setOnClickListener(v->{if(history)repeatItem(id,it);else editItem(id,it);});
     }
-    private void itemMenu(String id,DocumentSnapshot it){new AlertDialog.Builder(this).setTitle(str(it,"name")).setItems(new String[]{"Upravit / přesunout","Smazat"},(a,n)->{if(n==0)editItem(id,it);else new AlertDialog.Builder(this).setMessage("Smazat položku "+str(it,"name")+"?").setNegativeButton("Zrušit",null).setPositiveButton("Smazat",(z,w)->itemRef(id).document(it.getId()).delete().addOnFailureListener(this,this::fail)).show();}).show();}
+    private void itemMenu(String id,DocumentSnapshot it){new AppDialogs(this).setTitle(str(it,"name")).setItems(new String[]{"Upravit / přesunout","Smazat"},(a,n)->{if(n==0)editItem(id,it);else new AppDialogs(this).setMessage("Smazat položku "+str(it,"name")+"?").setNegativeButton("Zrušit",null).setPositiveButton("Smazat",(z,w)->itemRef(id).document(it.getId()).delete().addOnFailureListener(this,this::fail)).show();}).show();}
     private void editItem(String id,DocumentSnapshot it){
         DocumentSnapshot b=currentBasket();if(b==null)return;List<String> shops=stores(b);if(shops.isEmpty())shops.add("Ostatní");
-        LinearLayout form=column();pad(form,20);AutoCompleteTextView n=new AutoCompleteTextView(this);n.setHint("Co koupit?");n.setTextSize(17);n.setSingleLine(true);n.setFilters(new InputFilter[]{new InputFilter.LengthFilter(150)});n.setText(it==null?"":str(it,"name"));LinkedHashSet<String> suggestions=new LinkedHashSet<>();for(DocumentSnapshot v:items)suggestions.add(str(v,"name"));n.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_dropdown_item_1line,new ArrayList<>(suggestions)));n.setThreshold(1);
-        LinearLayout nr=row();nr.addView(n,new LinearLayout.LayoutParams(0,-2,1));nr.addView(btn("Diktovat",false,()->voice(n)));form.addView(nr);
+        LinearLayout form=column();pad(form,20);AutoCompleteTextView n=new AutoCompleteTextView(this);n.setHint("Co koupit?");n.setTextSize(17);n.setSingleLine(true);n.setFilters(new InputFilter[]{new InputFilter.LengthFilter(150)});n.setText(it==null?"":str(it,"name"));LinkedHashSet<String> suggestions=new LinkedHashSet<>();for(DocumentSnapshot v:items)suggestions.add(str(v,"name"));n.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_dropdown_item_1line,new ArrayList<>(suggestions)));n.setThreshold(1);AppDialogs.input(n);
+        LinearLayout nr=row();LinearLayout.LayoutParams nameParams=new LinearLayout.LayoutParams(0,-2,1);nameParams.setMargins(0,dp(4),dp(8),dp(5));nr.addView(n,nameParams);nr.addView(btn("Diktovat",false,()->voice(n)));form.addView(nr);
         EditText quantity=field("Množství (např. 2 ks)",it==null?"":str(it,"quantity"),50), note=field("Poznámka",it==null?"":str(it,"note"),300);form.addView(quantity);form.addView(note);gap(form,8);form.addView(txt("Obchod",13,GRAY,true));
-        Spinner spinner=new Spinner(this);ArrayAdapter<String> adapter=shopAdapter(shops,android.R.layout.simple_spinner_item);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(adapter);String initial=it==null?store:str(it,"store");if(initial!=null&&shops.contains(initial))spinner.setSelection(shops.indexOf(initial));form.addView(spinner);
+        Spinner spinner=new Spinner(this);ArrayAdapter<String> adapter=shopAdapter(shops,android.R.layout.simple_spinner_item);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(adapter);String initial=it==null?store:str(it,"store");if(initial!=null&&shops.contains(initial))spinner.setSelection(shops.indexOf(initial));spinner.setMinimumHeight(dp(48));form.addView(spinner);
         String[] photo={it==null?"":str(it,"photo")};photoField(form,photo);
-        AlertDialog d=new AlertDialog.Builder(this).setTitle(it==null?"Přidat položku":"Upravit položku").setView(scrollForm(form)).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",null).create();
-        d.setOnShowListener(x->d.getButton(-1).setOnClickListener(v->{String title=value(n);if(title.isEmpty()){n.setError("Zadejte položku");return;}String sh=(String)spinner.getSelectedItem();if(it==null)createItem(id,title,value(quantity),value(note),sh,photo[0]);else {Map<String,Object> changes=new HashMap<>();changes.put("name",title);changes.put("quantity",value(quantity));changes.put("note",value(note));changes.put("store",sh);changes.put("photo",photo[0]);itemRef(id).document(it.getId()).update(changes).addOnFailureListener(this,this::fail);}d.dismiss();}));d.show();
+        AlertDialog d=new AppDialogs(this).setTitle(it==null?"Přidat položku":"Upravit položku").setView(scrollForm(form)).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",null).create();
+        AppDialogs.onShow(d,()->d.getButton(-1).setOnClickListener(v->{String title=value(n);if(title.isEmpty()){n.setError("Zadejte položku");return;}String sh=(String)spinner.getSelectedItem();if(it==null)createItem(id,title,value(quantity),value(note),sh,photo[0]);else {Map<String,Object> changes=new HashMap<>();changes.put("name",title);changes.put("quantity",value(quantity));changes.put("note",value(note));changes.put("store",sh);changes.put("photo",photo[0]);itemRef(id).document(it.getId()).update(changes).addOnFailureListener(this,this::fail);}d.dismiss();}));d.show();
     }
     private void createItem(String id,String n,String q,String note,String sh,String photo){
         Map<String,Object> data=new HashMap<>();data.put("name",n);data.put("photo",photo);data.put("quantity",q);data.put("note",note);data.put("store",sh);data.put("author",name);data.put("authorUid",uid);data.put("done",false);data.put("archived",false);data.put("createdAt",FieldValue.serverTimestamp());data.put("doneBy","");data.put("doneAt",null);data.put("archivedAt",null);itemRef(id).add(data).addOnFailureListener(this,this::fail);
     }
     private void repeatItem(String id,DocumentSnapshot it){createItem(id,str(it,"name"),str(it,"quantity"),str(it,"note"),str(it,"store"),str(it,"photo"));toast("Položka znovu přidána do nákupu");}
-    private void addStore(String id){EditText e=field("Název obchodu","",80);LinearLayout l=column();pad(l,20);l.addView(e);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Přidat obchod").setView(l).setNegativeButton("Zrušit",null).setPositiveButton("Přidat",null).create();dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(w->{String n=value(e);if(n.isEmpty()){e.setError("Zadejte obchod");return;}DocumentSnapshot d=currentBasket();if(d!=null&&stores(d).stream().anyMatch(x->x.equalsIgnoreCase(n))){e.setError("Obchod už existuje");return;}basketRef(id).update("stores",FieldValue.arrayUnion(n)).addOnFailureListener(this,this::fail);dialog.dismiss();}));dialog.show();}
+    private void addStore(String id){EditText e=field("Název obchodu","",80);LinearLayout l=column();pad(l,20);l.addView(e);AlertDialog dialog=new AppDialogs(this).setTitle("Přidat obchod").setView(l).setNegativeButton("Zrušit",null).setPositiveButton("Přidat",null).create();AppDialogs.onShow(dialog,()->dialog.getButton(-1).setOnClickListener(w->{String n=value(e);if(n.isEmpty()){e.setError("Zadejte obchod");return;}DocumentSnapshot d=currentBasket();if(d!=null&&stores(d).stream().anyMatch(x->x.equalsIgnoreCase(n))){e.setError("Obchod už existuje");return;}basketRef(id).update("stores",FieldValue.arrayUnion(n)).addOnFailureListener(this,this::fail);dialog.dismiss();}));dialog.show();}
     private void finishPurchase(String id,List<DocumentSnapshot> visible){
         List<DocumentSnapshot> checked=new ArrayList<>();for(DocumentSnapshot i:visible)if(yes(i,"done"))checked.add(i);
         if(checked.isEmpty()){toast("Nejdříve odškrtněte zakoupené položky.");return;}
-        new AlertDialog.Builder(this).setTitle("Dokončit nákup").setMessage("Přesunout "+checked.size()+" zakoupených položek do historie? Nezakoupené zůstanou v seznamu.").setNegativeButton("Zrušit",null).setPositiveButton("Dokončit",(d,w)->{
+        new AppDialogs(this).setTitle("Dokončit nákup").setMessage("Přesunout "+checked.size()+" zakoupených položek do historie? Nezakoupené zůstanou v seznamu.").setNegativeButton("Zrušit",null).setPositiveButton("Dokončit",(d,w)->{
             // Each batch is independently atomic; Firestore permits at most 500 writes.
             for(int start=0;start<checked.size();start+=400){WriteBatch batch=db.batch();for(int k=start;k<Math.min(start+400,checked.size());k++){DocumentReference ref=itemRef(id).document(checked.get(k).getId());Map<String,Object> m=new HashMap<>();m.put("archived",true);m.put("archivedAt",FieldValue.serverTimestamp());batch.update(ref,m);}batch.commit().addOnFailureListener(this,this::fail);}
         }).show();
     }
     private void invite(String id){invite(id,false);}
     private void invite(String id,boolean isWallet){
-        new AlertDialog.Builder(this).setTitle("Pozvánkový kód").setMessage((isWallet?"Sdílejte pouze s lidmi, kteří mají mít přístup k peněžence.":"Sdílejte pouze s lidmi, kteří mají mít přístup ke košíku.")+"\n\n"+id)
+        new AppDialogs(this).setTitle("Pozvánkový kód").setMessage((isWallet?"Sdílejte pouze s lidmi, kteří mají mít přístup k peněžence.":"Sdílejte pouze s lidmi, kteří mají mít přístup ke košíku.")+"\n\n"+id)
         .setNegativeButton("Zavřít",null).setNeutralButton("Kopírovat",(d,w)->{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Pozvánka",id));toast("Kód zkopírován");})
         .setPositiveButton("Sdílet",(d,w)->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Připoj se "+(isWallet?"ke sdílené peněžence ":"")+"v aplikaci Společný nákup pomocí kódu: "+id);startActivity(Intent.createChooser(i,"Sdílet pozvánku"));}).show();
     }
@@ -427,24 +427,24 @@ public class MainActivity extends Activity {
         DocumentSnapshot b=findBasket(original.getId());if(b==null)return;if(walletScope(b)){walletGroupMenu(b);return;}
         boolean owner=uid.equals(str(b,"owner"));
         if(yes(b,"deleting")){
-            if(owner)new AlertDialog.Builder(this).setTitle("Nedokončené mazání").setMessage("Košík se již ruší. Dokončete odstranění všech jeho položek, historie, fotografií, poukazů a karet.").setNegativeButton("Později",null).setPositiveButton("Dokončit mazání",(d,w)->deleteBasket(b)).show();
+            if(owner)new AppDialogs(this).setTitle("Nedokončené mazání").setMessage("Košík se již ruší. Dokončete odstranění všech jeho položek, historie, fotografií, poukazů a karet.").setNegativeButton("Později",null).setPositiveButton("Dokončit mazání",(d,w)->deleteBasket(b)).show();
             return;
         }
         if(owner){
-            new AlertDialog.Builder(this).setTitle(str(b,"name")).setItems(new String[]{"Přejmenovat košík",yes(b,"shared")?"Změnit na soukromý":"Změnit na sdílený","Smazat košík","Převést na peněženku"},(d,n)->{
-                if(n==0){EditText e=field("Název",str(b,"name"),80);new AlertDialog.Builder(this).setTitle("Přejmenovat košík").setView(e).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty())basketRef(b.getId()).update("name",value(e)).addOnFailureListener(this,this::fail);}).show();}
+            new AppDialogs(this).setTitle(str(b,"name")).setItems(new String[]{"Přejmenovat košík",yes(b,"shared")?"Změnit na soukromý":"Změnit na sdílený","Smazat košík","Převést na peněženku"},(d,n)->{
+                if(n==0){EditText e=field("Název",str(b,"name"),80);new AppDialogs(this).setTitle("Přejmenovat košík").setView(fieldBox(e)).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty())basketRef(b.getId()).update("name",value(e)).addOnFailureListener(this,this::fail);}).show();}
                 else if(n==1)changeBasketType(b);
                 else if(n==3)convertLegacy(b,true);
-                else new AlertDialog.Builder(this).setTitle("Trvale smazat košík?").setMessage("Košík „"+str(b,"name")+"“ včetně nákupních položek, historie, fotografií, poukazů, kuponů a karet bude odstraněn pro všechny členy. Tuto akci nelze vrátit. Je nutné připojení k internetu.").setNegativeButton("Zrušit",null).setPositiveButton("Trvale smazat",(a,w)->deleteBasket(b)).show();
+                else new AppDialogs(this).setTitle("Trvale smazat košík?").setMessage("Košík „"+str(b,"name")+"“ včetně nákupních položek, historie, fotografií, poukazů, kuponů a karet bude odstraněn pro všechny členy. Tuto akci nelze vrátit. Je nutné připojení k internetu.").setNegativeButton("Zrušit",null).setPositiveButton("Trvale smazat",(a,w)->deleteBasket(b)).show();
             }).show();
         }else if(yes(b,"shared")){
-            new AlertDialog.Builder(this).setTitle(str(b,"name")).setItems(new String[]{"Opustit košík"},(d,n)->new AlertDialog.Builder(this).setMessage("Opravdu chcete opustit košík? Ostatním členům zůstane zachován.").setNegativeButton("Zrušit",null).setPositiveButton("Opustit",(a,w)->{basketRef(b.getId()).update("memberIds",FieldValue.arrayRemove(uid)).addOnFailureListener(this,this::fail);if(b.getId().equals(basketId))goHome();}).show()).show();
+            new AppDialogs(this).setTitle(str(b,"name")).setItems(new String[]{"Opustit košík"},(d,n)->new AppDialogs(this).setMessage("Opravdu chcete opustit košík? Ostatním členům zůstane zachován.").setNegativeButton("Zrušit",null).setPositiveButton("Opustit",(a,w)->{basketRef(b.getId()).update("memberIds",FieldValue.arrayRemove(uid)).addOnFailureListener(this,this::fail);if(b.getId().equals(basketId))goHome();}).show()).show();
         }
     }
     private void changeBasketType(DocumentSnapshot b){
         boolean shared=!yes(b,"shared");boolean isWallet=walletScope(b);
         String message=isWallet?(shared?"Peněženku budete moci sdílet pozvánkou. Dřívější pozvánkový kód bude znovu platný.":"Ostatní členové ztratí přístup k této peněžence, všechny záznamy zůstanou vám. Již uložené kopie na jiných zařízeních nelze vzdáleně odstranit."):shared?"Košík můžete sdílet pozvánkou. Pokud už byl dříve sdílený, dřívější pozvánkový kód bude znovu platný.":"Ostatní členové ztratí přístup ke košíku, jeho položkám, historii, poukazům i kartám. Košík i jeho obsah zůstanou vám. Již uložené kopie na jiných zařízeních nelze vzdáleně odstranit.";
-        new AlertDialog.Builder(this).setTitle(isWallet?(shared?"Změnit na sdílenou?":"Změnit na soukromou?"):(shared?"Změnit na sdílený?":"Změnit na soukromý?")).setMessage(message).setNegativeButton("Zrušit",null).setPositiveButton("Změnit",(d,w)->{
+        new AppDialogs(this).setTitle(isWallet?(shared?"Změnit na sdílenou?":"Změnit na soukromou?"):(shared?"Změnit na sdílený?":"Změnit na soukromý?")).setMessage(message).setNegativeButton("Zrušit",null).setPositiveButton("Změnit",(d,w)->{
             Map<String,Object> changes=new HashMap<>();changes.put("shared",shared);changes.put("memberIds",Collections.singletonList(uid));
             db.runTransaction(tx->{DocumentSnapshot latest=tx.get(b.getReference());if(!latest.exists()||yes(latest,"deleting")||!uid.equals(str(latest,"owner")))throw new IllegalStateException("Košík již není dostupný.");
                 if(yes(latest,"shared")!=shared)tx.update(b.getReference(),changes);return null;
@@ -475,9 +475,9 @@ public class MainActivity extends Activity {
     private void settings(){
         List<String> labels=new ArrayList<>(Arrays.asList("Změnit jméno","O aplikaci","Zkontrolovat aktualizace","Upozornění na expiraci"));DocumentSnapshot b=currentBasket();
         if(b!=null)labels.add("Správa košíku");
-        new AlertDialog.Builder(this).setTitle("Nastavení").setItems(labels.toArray(new String[0]),(d,n)->{
-            if(n==0){EditText e=field("Jméno",name,60);new AlertDialog.Builder(this).setTitle("Změnit jméno").setView(e).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty()){name=value(e);prefs.edit().putString("name",name).apply();if(walletOpen)renderWallet();else if(basketId==null)renderHome();else renderCurrent();}}).show();}
-            else if(n==1){new AlertDialog.Builder(this).setTitle("Společný nákup "+BuildConfig.VERSION_NAME).setMessage("Jan Carbol / OpenAI\n\nAnonymní Firebase účet je vázán na tuto instalaci. Při smazání dat aplikace může být přístup k soukromým košíkům ztracen.\n\nZdrojový kód a verze: GitHub.").setNegativeButton("Zavřít",null).setPositiveButton("GitHub",(a,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/carbik007/Spolecny-nakup/releases")))).show();}
+        new AppDialogs(this).setTitle("Nastavení").setItems(labels.toArray(new String[0]),(d,n)->{
+            if(n==0){EditText e=field("Jméno",name,60);new AppDialogs(this).setTitle("Změnit jméno").setView(fieldBox(e)).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty()){name=value(e);prefs.edit().putString("name",name).apply();if(walletOpen)renderWallet();else if(basketId==null)renderHome();else renderCurrent();}}).show();}
+            else if(n==1){new AppDialogs(this).setTitle("Společný nákup "+BuildConfig.VERSION_NAME).setMessage("Jan Carbol / OpenAI\n\nAnonymní Firebase účet je vázán na tuto instalaci. Při smazání dat aplikace může být přístup k soukromým košíkům ztracen.\n\nZdrojový kód a verze: GitHub.").setNegativeButton("Zavřít",null).setPositiveButton("GitHub",(a,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/carbik007/Spolecny-nakup/releases")))).show();}
             else if(n==2){checkUpdates(true);}
             else if(n==3){expirySettings();}
             else if(b!=null)basketMenu(b);
@@ -515,7 +515,7 @@ public class MainActivity extends Activity {
         walletOpen=true;walletShared=shared;walletTab=-1;syncWalletListeners();renderWallet();
         if(!prefs.getBoolean("expiry_explained",false)){
             prefs.edit().putBoolean("expiry_explained",true).apply();
-            new AlertDialog.Builder(this).setTitle("Připomenutí platnosti").setMessage("Chcete dostávat upozornění na nevyužité poukazy a kupony, kterým končí platnost? Předstih lze změnit v nastavení.").setNegativeButton("Ne",null).setPositiveButton("Povolit",(d,w)->enableExpiry()).show();
+            new AppDialogs(this).setTitle("Připomenutí platnosti").setMessage("Chcete dostávat upozornění na nevyužité poukazy a kupony, kterým končí platnost? Předstih lze změnit v nastavení.").setNegativeButton("Ne",null).setPositiveButton("Povolit",(d,w)->enableExpiry()).show();
         }
     }
     private void syncWalletListeners(){
@@ -549,7 +549,7 @@ public class MainActivity extends Activity {
     }
     private void addWalletEntry(){
         if(walletTab>=0)chooseWalletDestination(WALLET_TYPES[walletTab]);else
-            new AlertDialog.Builder(this).setTitle("Co přidat?").setItems(new String[]{"Dárkový poukaz","Slevový kupon","Věrnostní karta"},(d,i)->chooseWalletDestination(WALLET_TYPES[i])).show();
+            new AppDialogs(this).setTitle("Co přidat?").setItems(new String[]{"Dárkový poukaz","Slevový kupon","Věrnostní karta"},(d,i)->chooseWalletDestination(WALLET_TYPES[i])).show();
     }
     private void chooseWalletDestination(String type){
         if(!basketsLoaded){toast("Počkejte na načtení peněženky.");return;}
@@ -558,7 +558,7 @@ public class MainActivity extends Activity {
             if(walletShared)newSharedWallet(id->editWallet(null,id,type));
             else createWalletScope(false,"Soukromá peněženka",id->editWallet(null,id,type));
         }else if(groups.size()==1||!walletShared)editWallet(null,groups.get(0).getId(),type);
-        else new AlertDialog.Builder(this).setTitle("S kým záznam sdílet?").setItems(groups.stream().map(b->str(b,"name")).toArray(String[]::new),(d,i)->editWallet(null,groups.get(i).getId(),type)).show();
+        else new AppDialogs(this).setTitle("S kým záznam sdílet?").setItems(groups.stream().map(b->str(b,"name")).toArray(String[]::new),(d,i)->editWallet(null,groups.get(i).getId(),type)).show();
     }
     private boolean walletCreating=false;
     private void createWalletScope(boolean shared,String title,java.util.function.Consumer<String> ready){
@@ -571,8 +571,8 @@ public class MainActivity extends Activity {
     }
     private void newSharedWallet(java.util.function.Consumer<String> ready){
         EditText title=field("Název skupiny","Rodina",80);LinearLayout l=column();pad(l,20);l.addView(title);
-        AlertDialog d=new AlertDialog.Builder(this).setTitle("Nová sdílená peněženka").setView(l).setNegativeButton("Zrušit",null).setPositiveButton("Vytvořit",null).create();
-        d.setOnShowListener(x->d.getButton(-1).setOnClickListener(v->{if(value(title).isEmpty()){title.setError("Zadejte název");return;}createWalletScope(true,value(title),ready);d.dismiss();}));d.show();
+        AlertDialog d=new AppDialogs(this).setTitle("Nová sdílená peněženka").setView(l).setNegativeButton("Zrušit",null).setPositiveButton("Vytvořit",null).create();
+        AppDialogs.onShow(d,()->d.getButton(-1).setOnClickListener(v->{if(value(title).isEmpty()){title.setError("Zadejte název");return;}createWalletScope(true,value(title),ready);d.dismiss();}));d.show();
     }
     private void walletSharing(){
         List<DocumentSnapshot> groups=new ArrayList<>();for(DocumentSnapshot b:baskets)if(walletScope(b)&&(yes(b,"shared")==walletShared||walletShared&&yes(b,"deleting")))groups.add(b);
@@ -580,23 +580,23 @@ public class MainActivity extends Activity {
         if(walletShared){options.add("Nová sdílená peněženka");options.add("Připojit se pozvánkou");}
         for(DocumentSnapshot b:groups)options.add(str(b,"name")+(yes(b,"deleting")?" · nedokončené mazání":""));
         if(options.isEmpty()){toast("Žádná peněženka k nastavení.");return;}
-        new AlertDialog.Builder(this).setTitle(walletShared?"Správa sdílení":"Správa soukromé peněženky").setItems(options.toArray(new String[0]),(d,n)->{
+        new AppDialogs(this).setTitle(walletShared?"Správa sdílení":"Správa soukromé peněženky").setItems(options.toArray(new String[0]),(d,n)->{
             if(walletShared&&n==0){newSharedWallet(id->invite(id,true));return;}if(walletShared&&n==1){joinByCode(true);return;}
             walletGroupMenu(groups.get(n-(walletShared?2:0)));
         }).show();
     }
     private void walletGroupMenu(DocumentSnapshot b){
-        if(yes(b,"deleting")){new AlertDialog.Builder(this).setTitle("Nedokončené mazání").setMessage("Dokončit smazání peněženky?").setNegativeButton("Později",null).setPositiveButton("Dokončit",(d,w)->deleteBasket(b)).show();return;}
+        if(yes(b,"deleting")){new AppDialogs(this).setTitle("Nedokončené mazání").setMessage("Dokončit smazání peněženky?").setNegativeButton("Později",null).setPositiveButton("Dokončit",(d,w)->deleteBasket(b)).show();return;}
         boolean owner=uid.equals(str(b,"owner"));
         List<String> actions=new ArrayList<>();if(yes(b,"shared"))actions.add("Pozvat člena");
         if(owner){actions.add("Přejmenovat");actions.add(yes(b,"shared")?"Změnit na soukromou":"Změnit na sdílenou");actions.add("Smazat peněženku");}else actions.add("Opustit peněženku");
-        new AlertDialog.Builder(this).setTitle(str(b,"name")).setItems(actions.toArray(new String[0]),(d,n)->{
+        new AppDialogs(this).setTitle(str(b,"name")).setItems(actions.toArray(new String[0]),(d,n)->{
             String action=actions.get(n);
             if(action.equals("Pozvat člena"))invite(b.getId(),true);
-            else if(action.equals("Přejmenovat")){EditText e=field("Název",str(b,"name"),80);new AlertDialog.Builder(this).setTitle("Přejmenovat peněženku").setView(e).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty())b.getReference().update("name",value(e)).addOnFailureListener(this,this::fail);}).show();}
+            else if(action.equals("Přejmenovat")){EditText e=field("Název",str(b,"name"),80);new AppDialogs(this).setTitle("Přejmenovat peněženku").setView(fieldBox(e)).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty())b.getReference().update("name",value(e)).addOnFailureListener(this,this::fail);}).show();}
             else if(action.startsWith("Změnit"))changeBasketType(b);
-            else if(owner)new AlertDialog.Builder(this).setTitle("Smazat peněženku?").setMessage("Všechny její poukazy, kupony a karty budou odstraněny pro všechny členy. Tuto akci nelze vrátit.").setNegativeButton("Zrušit",null).setPositiveButton("Smazat",(a,w)->deleteBasket(b)).show();
-            else new AlertDialog.Builder(this).setTitle("Opustit peněženku?").setMessage("Ostatním členům záznamy zůstanou.").setNegativeButton("Zrušit",null).setPositiveButton("Opustit",(a,w)->b.getReference().update("memberIds",FieldValue.arrayRemove(uid)).addOnFailureListener(this,this::fail)).show();
+            else if(owner)new AppDialogs(this).setTitle("Smazat peněženku?").setMessage("Všechny její poukazy, kupony a karty budou odstraněny pro všechny členy. Tuto akci nelze vrátit.").setNegativeButton("Zrušit",null).setPositiveButton("Smazat",(a,w)->deleteBasket(b)).show();
+            else new AppDialogs(this).setTitle("Opustit peněženku?").setMessage("Ostatním členům záznamy zůstanou.").setNegativeButton("Zrušit",null).setPositiveButton("Opustit",(a,w)->b.getReference().update("memberIds",FieldValue.arrayRemove(uid)).addOnFailureListener(this,this::fail)).show();
         }).show();
     }
     private void maybeConvertLegacy(DocumentSnapshot b){
@@ -613,7 +613,7 @@ public class MainActivity extends Activity {
             walletRef(b.getId()).limit(1).get(Source.SERVER).addOnSuccessListener(this,entries->{
                 if(entries.isEmpty()){if(manual)toast("Košík neobsahuje žádné karty, poukazy ani kupony.");return;}
                 Runnable convert=()->b.getReference().update("kind","wallet").addOnSuccessListener(this,x->{toast("Poukazy a karty byly převedeny do samostatné peněženky.");}).addOnFailureListener(this,e->{if(manual)fail(e);else migrationChecked.remove(b.getId());});
-                if(manual)new AlertDialog.Builder(this).setTitle("Převést na peněženku?").setMessage("Nákupní košík zmizí ze seznamu košíků. Všechny poukazy, kupony, karty, členové a pozvánka zůstanou zachovány.").setNegativeButton("Zrušit",null).setPositiveButton("Převést",(d,w)->convert.run()).show();else convert.run();
+                if(manual)new AppDialogs(this).setTitle("Převést na peněženku?").setMessage("Nákupní košík zmizí ze seznamu košíků. Všechny poukazy, kupony, karty, členové a pozvánka zůstanou zachovány.").setNegativeButton("Zrušit",null).setPositiveButton("Převést",(d,w)->convert.run()).show();else convert.run();
             }).addOnFailureListener(this,e->{if(manual)fail(e);else migrationChecked.remove(b.getId());});
         }).addOnFailureListener(this,e->{if(manual)fail(e);else migrationChecked.remove(b.getId());});
     }
@@ -648,9 +648,9 @@ public class MainActivity extends Activity {
         boolean loyalty="loyalty".equals(str(d,"type"));
         String[] options=loyalty?new String[]{"Upravit","Smazat"}:new String[]{"Upravit",yes(d,"used")?"Označit jako nevyužité":"Označit jako využité","Smazat"};
         final DocumentReference ref=d.getReference();
-        new AlertDialog.Builder(this).setTitle(str(d,"title")).setItems(options,(a,i)->{
+        new AppDialogs(this).setTitle(str(d,"title")).setItems(options,(a,i)->{
             if(i==0)editWallet(d);else if(!loyalty&&i==1)ref.update("used",!yes(d,"used")).addOnFailureListener(this,this::fail);
-            else new AlertDialog.Builder(this).setMessage("Smazat tento záznam pro všechny, kteří k němu mají přístup?").setNegativeButton("Zrušit",null).setPositiveButton("Smazat",(x,y)->ref.delete().addOnFailureListener(this,this::fail)).show();
+            else new AppDialogs(this).setMessage("Smazat tento záznam pro všechny, kteří k němu mají přístup?").setNegativeButton("Zrušit",null).setPositiveButton("Smazat",(x,y)->ref.delete().addOnFailureListener(this,this::fail)).show();
         }).show();
     }
     private void selectFormat(Spinner spinner,String format){if(spinner==null)return;for(int i=1;i<FORMATS.length;i++)if(FORMATS[i].equals(format)){spinner.setSelection(i);return;}spinner.setSelection(0);}
@@ -659,12 +659,12 @@ public class MainActivity extends Activity {
         boolean loyalty=type.equals("loyalty");
         LinearLayout form=column();pad(form,20);
         EditText title=field("Název",item==null?"":str(item,"title"),100);
-        AutoCompleteTextView shop=new AutoCompleteTextView(this);shop.setHint("Obchod");shop.setSingleLine(true);shop.setTextSize(16);shop.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});shop.setText(item==null?"":str(item,"store"));shop.setAdapter(shopAdapter(Arrays.asList(DEFAULT_STORES),android.R.layout.simple_dropdown_item_1line));shop.setThreshold(1);
+        AutoCompleteTextView shop=new AutoCompleteTextView(this);shop.setHint("Obchod");shop.setSingleLine(true);shop.setTextSize(16);shop.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});shop.setText(item==null?"":str(item,"store"));shop.setAdapter(shopAdapter(Arrays.asList(DEFAULT_STORES),android.R.layout.simple_dropdown_item_1line));shop.setThreshold(1);AppDialogs.input(shop);
         form.addView(title);form.addView(shop);
         EditText amount=field(type.equals("gift")?"Hodnota / zbývající hodnota":"Sleva (např. 20 %)",item==null?"":str(item,"amount"),80);if(!loyalty)form.addView(amount);
         String[] expiry={item==null?"":str(item,"expiry")};LinearLayout dates=row();Button date=btn(expiry[0].isEmpty()?"Platnost: bez omezení":expiry[0],false,()->{});
         date.setOnClickListener(v->{java.time.LocalDate selected=expiry[0].isEmpty()?java.time.LocalDate.now():java.time.LocalDate.parse(expiry[0]);
-            new DatePickerDialog(this,(p,y,m,d)->{expiry[0]=java.time.LocalDate.of(y,m+1,d).toString();date.setText(expiry[0]);},selected.getYear(),selected.getMonthValue()-1,selected.getDayOfMonth()).show();});
+            DatePickerDialog picker=new DatePickerDialog(this,(p,y,m,d)->{expiry[0]=java.time.LocalDate.of(y,m+1,d).toString();date.setText(expiry[0]);},selected.getYear(),selected.getMonthValue()-1,selected.getDayOfMonth());picker.show();AppDialogs.style(picker);});
         weighted(dates,date);weighted(dates,btn("Bez data",false,()->{expiry[0]="";date.setText("Platnost: bez omezení");}));form.addView(dates);
         EditText code=field("EAN / čárový kód / kód kuponu",item==null?"":str(item,"code"),500);form.addView(code);
         Spinner format=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,FORMATS);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);format.setAdapter(adapter);selectFormat(format,item==null?"":str(item,"format"));form.addView(format);
@@ -673,8 +673,8 @@ public class MainActivity extends Activity {
         }));
         EditText note=field("Poznámka / podmínky",item==null?"":str(item,"note"),300);form.addView(note);
         String[] photo={item==null?"":str(item,"photo")};photoField(form,photo);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(item==null?"Přidat záznam":"Upravit záznam").setView(scrollForm(form)).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",null).create();
-        dialog.setOnShowListener(x->dialog.getButton(-1).setOnClickListener(v->{
+        AlertDialog dialog=new AppDialogs(this).setTitle(item==null?"Přidat záznam":"Upravit záznam").setView(scrollForm(form)).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",null).create();
+        AppDialogs.onShow(dialog,()->dialog.getButton(-1).setOnClickListener(v->{
             if(value(title).isEmpty()){title.setError("Zadejte název");return;}
             Map<String,Object> data=new HashMap<>();data.put("title",value(title));data.put("store",value(shop));data.put("type",type);data.put("expiry",expiry[0]);data.put("amount",loyalty?"":value(amount));data.put("code",value(code));
             String fmt=format.getSelectedItemPosition()==0?"":(String)format.getSelectedItem();
@@ -709,7 +709,7 @@ public class MainActivity extends Activity {
             l.addView(btn("Kopírovat kód",false,()->{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Kód",code));toast("Zkopírováno");}));
         }
         if(!str(d,"photo").isEmpty()){gap(l,8);ImageView img=new ImageView(this);img.setImageBitmap(Photos.bitmap(str(d,"photo")));img.setAdjustViewBounds(true);img.setOnClickListener(v->photos.show(str(d,"photo")));l.addView(img);}
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(str(d,"title")).setView(scrollForm(l)).setNeutralButton("Upravit",(x,w)->editWallet(d)).setPositiveButton("Zavřít",null).create();
+        AlertDialog dialog=new AppDialogs(this).setTitle(str(d,"title")).setView(scrollForm(l)).setNeutralButton("Upravit",(x,w)->editWallet(d)).setPositiveButton("Zavřít",null).create();
         dialog.show();Window window=dialog.getWindow();if(window!=null){WindowManager.LayoutParams params=window.getAttributes();params.screenBrightness=1f;window.setAttributes(params);}
     }
     private void enableExpiry(){
@@ -724,7 +724,7 @@ public class MainActivity extends Activity {
         for(int i=0;i<days.length;i++){RadioButton option=new RadioButton(this);option.setId(View.generateViewId());option.setText(labels[i]);option.setTag(days[i]);options.addView(option);if(days[i]==expiryDays())options.check(option.getId());}
         form.addView(options);gap(form,8);CheckBox notifications=new CheckBox(this);notifications.setText("Denní upozornění Androidu");notifications.setChecked(prefs.getBoolean("expiry_notifications",false));form.addView(notifications);
         form.addView(txt("Upozornění na úvodní obrazovce zůstávají viditelná i při vypnutých oznámeních telefonu.",13,GRAY,false));
-        new AlertDialog.Builder(this).setTitle("Upozornění na expiraci").setView(form).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(d,w)->{
+        new AppDialogs(this).setTitle("Upozornění na expiraci").setView(form).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(d,w)->{
             View selected=options.findViewById(options.getCheckedRadioButtonId());int threshold=selected==null?7:(Integer)selected.getTag();
             prefs.edit().putInt("expiry_days",threshold).putBoolean("expiry_notifications",notifications.isChecked()).apply();
             if(notifications.isChecked())enableExpiry();else {androidx.work.WorkManager.getInstance(this).cancelUniqueWork("expiry");getSystemService(NotificationManager.class).cancel(110);}
@@ -773,7 +773,7 @@ public class MainActivity extends Activity {
             runOnUiThread(()->{
                 updateInProgress=false;
                 if(isFinishing()||isDestroyed())return;
-                if(v!=null&&u!=null)new AlertDialog.Builder(this).setTitle("Dostupná aktualizace "+v)
+                if(v!=null&&u!=null)new AppDialogs(this).setTitle("Dostupná aktualizace "+v)
                     .setMessage("Stáhne se podepsaná APK z GitHubu. Po stažení potvrďte instalaci aktualizace Androidem. Stávající košíky zůstanou zachovány.")
                     .setNegativeButton("Později",null).setPositiveButton("Stáhnout",(d,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(u)))).show();
                 else if(manual)toast(err==null?"Máte aktuální verzi.":err);
