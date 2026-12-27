@@ -29,7 +29,12 @@ public class MainActivity extends Activity {
     private FirebaseAuth auth;
     private String uid="", name="", basketId=null, store=null;
     private boolean history=false, basketsLoaded=false, itemsLoaded=false, cache=false, pending=false, itemCache=false, itemPending=false;
-    private ListenerRegistration basketsListener, itemsListener;
+    private ListenerRegistration basketsListener, itemsListener, walletListener;
+    private final List<DocumentSnapshot> wallet=new ArrayList<>();
+    private boolean walletOpen=false,walletLoaded=false,walletCache=false,walletPending=false;
+    private Photos photos;
+    private EditText scanTarget;
+    private Spinner scanFormat;
     private final List<DocumentSnapshot> baskets=new ArrayList<>(), items=new ArrayList<>();
     private LinearLayout root, body;
     private TextView status;
@@ -37,6 +42,7 @@ public class MainActivity extends Activity {
     private static final int PICK_CONFIG=601, SPEECH=602;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        photos=new Photos(this);
         prefs=getSharedPreferences("nakup", MODE_PRIVATE);
         name=prefs.getString("name","");
         String config=prefs.getString("firebase_config",null);
@@ -68,7 +74,7 @@ public class MainActivity extends Activity {
     private void shell(String title,boolean back){
         root=column();root.setBackgroundColor(BG);root.setPadding(dp(16),dp(12),dp(16),dp(8));
         LinearLayout bar=row();
-        if(back){Button b=btn("‹",false,this::goHome);b.setContentDescription("Zpět na košíky");bar.addView(b,new LinearLayout.LayoutParams(dp(46),dp(46)));}
+        if(back){Button b=btn("‹",false,this::backScreen);b.setContentDescription("Zpět");bar.addView(b,new LinearLayout.LayoutParams(dp(46),dp(46)));}
         TextView t=txt(title,25,DARK,true);LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(0,-2,1);pp.setMargins(back?dp(12):0,0,0,0);bar.addView(t,pp);
         if(!name.isEmpty()&&db!=null)bar.addView(btn("⚙",false,this::settings));
         root.addView(bar);
@@ -110,7 +116,7 @@ public class MainActivity extends Activity {
             });
         } catch(Exception e){db=null;showConfig("Neplatná nebo neúplná konfigurace. "+e.getMessage());}
     }
-    private void afterLogin(){if(name.isEmpty()){shell("Společný nákup",false);LinearLayout c=card(body);c.addView(txt("Jak se jmenujete?",23,DARK,true));EditText field=field("Jméno nebo přezdívka", "",60);c.addView(field);gap(c,10);c.addView(btn("Pokračovat",true,()->{String n=value(field);if(n.isEmpty()){field.setError("Zadejte jméno");return;}name=n;prefs.edit().putString("name",name).apply();hideKeyboard(field);startBaskets();}));}else startBaskets();}
+    private void afterLogin(){if(prefs.getBoolean("expiry_notifications",false))ExpiryWorker.schedule(this);if(name.isEmpty()){shell("Společný nákup",false);LinearLayout c=card(body);c.addView(txt("Jak se jmenujete?",23,DARK,true));EditText field=field("Jméno nebo přezdívka", "",60);c.addView(field);gap(c,10);c.addView(btn("Pokračovat",true,()->{String n=value(field);if(n.isEmpty()){field.setError("Zadejte jméno");return;}name=n;prefs.edit().putString("name",name).apply();hideKeyboard(field);startBaskets();}));}else startBaskets();}
     private void hideKeyboard(View v){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(),0);}
     private void startBaskets(){
         if(basketsListener!=null)basketsListener.remove();
@@ -120,7 +126,7 @@ public class MainActivity extends Activity {
             if(error!=null){fail(error);return;}if(snap==null)return;
             baskets.clear();baskets.addAll(snap.getDocuments());baskets.sort(Comparator.comparing(d->str(d,"name"),String.CASE_INSENSITIVE_ORDER));
             basketsLoaded=true;cache=snap.getMetadata().isFromCache();pending=snap.getMetadata().hasPendingWrites();
-            if(basketId==null)renderHome();else if(currentBasket()==null&&!cache)goHome();else if(currentBasket()!=null)renderBasket();else updateStatus();
+            if(basketId==null)renderHome();else if(currentBasket()==null&&!cache)goHome();else if(currentBasket()!=null)renderCurrent();else updateStatus();
         });
     }
     private String str(DocumentSnapshot d,String k){Object o=d.get(k);return o instanceof String?(String)o:"";}
@@ -129,10 +135,11 @@ public class MainActivity extends Activity {
     private DocumentReference basketRef(String id){return db.collection("baskets").document(id);}
     private CollectionReference itemRef(String id){return basketRef(id).collection("items");}
     @SuppressWarnings("unchecked") private List<String> stores(DocumentSnapshot d){List<String> r=new ArrayList<>();Object v=d.get("stores");if(v instanceof List)for(Object x:(List<?>)v)if(x instanceof String&&!r.contains(x))r.add((String)x);for(DocumentSnapshot it:items){String s=str(it,"store");if(!s.isEmpty()&&!r.contains(s))r.add(s);}return r;}
-    private void goHome(){if(itemsListener!=null){itemsListener.remove();itemsListener=null;}basketId=null;store=null;history=false;items.clear();renderHome();}
+    private void goHome(){closeWalletListener();walletOpen=false;if(itemsListener!=null){itemsListener.remove();itemsListener=null;}basketId=null;store=null;history=false;items.clear();renderHome();}
     private void renderHome(){
         shell("Společný nákup",false);updateStatus();TextView h=txt("Moje košíky",20,DARK,true);body.addView(h);gap(body,10);
         LinearLayout controls=row();weighted(controls,btn("+ Nový košík",true,this::newBasket));weighted(controls,btn("Připojit se",false,this::joinBasket));body.addView(controls);gap(body,14);
+        if(!baskets.isEmpty()){body.addView(btn("Poukazy, kupony a karty",false,this::chooseWallet));gap(body,10);}
         if(baskets.isEmpty()) {LinearLayout c=card(body);c.addView(txt(basketsLoaded?"Zatím nemáte žádný košík":"Načítám košíky…",18,DARK,true));c.addView(txt("Vytvořte soukromý nebo sdílený košík, případně zadejte pozvánkový kód.",14,GRAY,false));}
         for(DocumentSnapshot d:baskets){
             LinearLayout c=card(body);LinearLayout r=row();LinearLayout l=column();l.addView(txt(str(d,"name"),20,DARK,true));
@@ -160,10 +167,10 @@ public class MainActivity extends Activity {
         }));d.show();
     }
     private void openBasket(String id){
-        if(itemsListener!=null)itemsListener.remove();basketId=id;store=null;history=false;itemsLoaded=false;itemCache=false;itemPending=false;items.clear();renderBasket();
+        if(itemsListener!=null)itemsListener.remove();closeWalletListener();walletOpen=false;basketId=id;store=null;history=false;itemsLoaded=false;itemCache=false;itemPending=false;items.clear();renderBasket();
         itemsListener=itemRef(id).addSnapshotListener(MetadataChanges.INCLUDE,(snap,error)->{
             if(!id.equals(basketId)||isFinishing())return;if(error!=null){fail(error);return;}if(snap==null)return;
-            items.clear();items.addAll(snap.getDocuments());itemCache=snap.getMetadata().isFromCache();itemPending=snap.getMetadata().hasPendingWrites();itemsLoaded=true;renderBasket();
+            items.clear();items.addAll(snap.getDocuments());itemCache=snap.getMetadata().isFromCache();itemPending=snap.getMetadata().hasPendingWrites();itemsLoaded=true;renderCurrent();
         });
     }
     private void renderBasket(){
@@ -172,7 +179,7 @@ public class MainActivity extends Activity {
         weighted(top,btn(history?"Nákup":"Historie",false,()->{history=!history;renderBasket();}));
         weighted(top,btn("+ Obchod",false,()->addStore(d.getId())));
         if(yes(d,"shared"))weighted(top,btn("Pozvat",false,()->invite(d.getId())));
-        body.addView(top);gap(body,12);
+        body.addView(top);gap(body,8);body.addView(btn("Poukazy, kupony a věrnostní karty",false,this::openWallet));gap(body,12);
         List<String> shops=stores(d);if(store!=null&&!shops.contains(store))store=null;
         body.addView(txt(history?"Historie nákupů":"Vyberte obchod",18,DARK,true));gap(body,7);
         List<String> labels=new ArrayList<>();labels.add("Všechny");
@@ -197,7 +204,7 @@ public class MainActivity extends Activity {
         LinearLayout info=column();TextView n=txt(str(it,"name")+(str(it,"quantity").isEmpty()?"":"  ·  "+str(it,"quantity")),19,done?GRAY:DARK,true);if(done&&!history)n.setPaintFlags(n.getPaintFlags()|Paint.STRIKE_THRU_TEXT_FLAG);info.addView(n);
         String sub=str(it,"store")+" · "+str(it,"author");if(done&&!str(it,"doneBy").isEmpty())sub+=" · koupil(a) "+str(it,"doneBy");info.addView(txt(sub,12,GRAY,false));if(!str(it,"note").isEmpty())info.addView(txt(str(it,"note"),14,GRAY,false));
         if(history){com.google.firebase.Timestamp tm=it.getTimestamp("archivedAt");if(tm!=null)info.addView(txt(java.text.DateFormat.getDateInstance().format(tm.toDate()),12,GRAY,false));}
-        r.addView(info,new LinearLayout.LayoutParams(0,-2,1));Button more=btn(history?"＋":"⋮",false,()->{if(history)repeatItem(id,it);else itemMenu(id,it);});more.setContentDescription(history?"Znovu přidat položku":"Možnosti položky");r.addView(more,new LinearLayout.LayoutParams(dp(46),dp(47)));c.addView(r);
+        r.addView(info,new LinearLayout.LayoutParams(0,-2,1));if(!str(it,"photo").isEmpty())r.addView(thumbnail(str(it,"photo"),56));Button more=btn(history?"＋":"⋮",false,()->{if(history)repeatItem(id,it);else itemMenu(id,it);});more.setContentDescription(history?"Znovu přidat položku":"Možnosti položky");r.addView(more,new LinearLayout.LayoutParams(dp(46),dp(47)));c.addView(r);
         info.setOnClickListener(v->{if(history)repeatItem(id,it);else editItem(id,it);});
     }
     private void itemMenu(String id,DocumentSnapshot it){new AlertDialog.Builder(this).setTitle(str(it,"name")).setItems(new String[]{"Upravit / přesunout","Smazat"},(a,n)->{if(n==0)editItem(id,it);else new AlertDialog.Builder(this).setMessage("Smazat položku "+str(it,"name")+"?").setNegativeButton("Zrušit",null).setPositiveButton("Smazat",(z,w)->itemRef(id).document(it.getId()).delete().addOnFailureListener(this,this::fail)).show();}).show();}
@@ -207,13 +214,14 @@ public class MainActivity extends Activity {
         LinearLayout nr=row();nr.addView(n,new LinearLayout.LayoutParams(0,-2,1));nr.addView(btn("Diktovat",false,()->voice(n)));form.addView(nr);
         EditText quantity=field("Množství (např. 2 ks)",it==null?"":str(it,"quantity"),50), note=field("Poznámka",it==null?"":str(it,"note"),300);form.addView(quantity);form.addView(note);gap(form,8);form.addView(txt("Obchod",13,GRAY,true));
         Spinner spinner=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,shops);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(adapter);String initial=it==null?store:str(it,"store");if(initial!=null&&shops.contains(initial))spinner.setSelection(shops.indexOf(initial));form.addView(spinner);
-        AlertDialog d=new AlertDialog.Builder(this).setTitle(it==null?"Přidat položku":"Upravit položku").setView(form).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",null).create();
-        d.setOnShowListener(x->d.getButton(-1).setOnClickListener(v->{String title=value(n);if(title.isEmpty()){n.setError("Zadejte položku");return;}String sh=(String)spinner.getSelectedItem();if(it==null)createItem(id,title,value(quantity),value(note),sh);else {Map<String,Object> changes=new HashMap<>();changes.put("name",title);changes.put("quantity",value(quantity));changes.put("note",value(note));changes.put("store",sh);itemRef(id).document(it.getId()).update(changes).addOnFailureListener(this,this::fail);}d.dismiss();}));d.show();
+        String[] photo={it==null?"":str(it,"photo")};photoField(form,photo);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle(it==null?"Přidat položku":"Upravit položku").setView(scrollForm(form)).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",null).create();
+        d.setOnShowListener(x->d.getButton(-1).setOnClickListener(v->{String title=value(n);if(title.isEmpty()){n.setError("Zadejte položku");return;}String sh=(String)spinner.getSelectedItem();if(it==null)createItem(id,title,value(quantity),value(note),sh,photo[0]);else {Map<String,Object> changes=new HashMap<>();changes.put("name",title);changes.put("quantity",value(quantity));changes.put("note",value(note));changes.put("store",sh);changes.put("photo",photo[0]);itemRef(id).document(it.getId()).update(changes).addOnFailureListener(this,this::fail);}d.dismiss();}));d.show();
     }
-    private void createItem(String id,String n,String q,String note,String sh){
-        Map<String,Object> data=new HashMap<>();data.put("name",n);data.put("quantity",q);data.put("note",note);data.put("store",sh);data.put("author",name);data.put("authorUid",uid);data.put("done",false);data.put("archived",false);data.put("createdAt",FieldValue.serverTimestamp());data.put("doneBy","");data.put("doneAt",null);data.put("archivedAt",null);itemRef(id).add(data).addOnFailureListener(this,this::fail);
+    private void createItem(String id,String n,String q,String note,String sh,String photo){
+        Map<String,Object> data=new HashMap<>();data.put("name",n);data.put("photo",photo);data.put("quantity",q);data.put("note",note);data.put("store",sh);data.put("author",name);data.put("authorUid",uid);data.put("done",false);data.put("archived",false);data.put("createdAt",FieldValue.serverTimestamp());data.put("doneBy","");data.put("doneAt",null);data.put("archivedAt",null);itemRef(id).add(data).addOnFailureListener(this,this::fail);
     }
-    private void repeatItem(String id,DocumentSnapshot it){createItem(id,str(it,"name"),str(it,"quantity"),str(it,"note"),str(it,"store"));toast("Položka znovu přidána do nákupu");}
+    private void repeatItem(String id,DocumentSnapshot it){createItem(id,str(it,"name"),str(it,"quantity"),str(it,"note"),str(it,"store"),str(it,"photo"));toast("Položka znovu přidána do nákupu");}
     private void addStore(String id){EditText e=field("Název obchodu","",80);LinearLayout l=column();pad(l,20);l.addView(e);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Přidat obchod").setView(l).setNegativeButton("Zrušit",null).setPositiveButton("Přidat",null).create();dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(w->{String n=value(e);if(n.isEmpty()){e.setError("Zadejte obchod");return;}DocumentSnapshot d=currentBasket();if(d!=null&&stores(d).stream().anyMatch(x->x.equalsIgnoreCase(n))){e.setError("Obchod už existuje");return;}basketRef(id).update("stores",FieldValue.arrayUnion(n)).addOnFailureListener(this,this::fail);dialog.dismiss();}));dialog.show();}
     private void finishPurchase(String id,List<DocumentSnapshot> visible){
         List<DocumentSnapshot> checked=new ArrayList<>();for(DocumentSnapshot i:visible)if(yes(i,"done"))checked.add(i);
@@ -229,15 +237,149 @@ public class MainActivity extends Activity {
         .setPositiveButton("Sdílet",(d,w)->{Intent i=new Intent(Intent.ACTION_SEND);i.setType("text/plain");i.putExtra(Intent.EXTRA_TEXT,"Připoj se v aplikaci Společný nákup pomocí kódu: "+id);startActivity(Intent.createChooser(i,"Sdílet pozvánku"));}).show();
     }
     private void settings(){
-        List<String> labels=new ArrayList<>(Arrays.asList("Změnit jméno","O aplikaci","Zkontrolovat aktualizace"));DocumentSnapshot b=currentBasket();
+        List<String> labels=new ArrayList<>(Arrays.asList("Změnit jméno","O aplikaci","Zkontrolovat aktualizace","Upozornění na expiraci"));DocumentSnapshot b=currentBasket();
         if(b!=null&&uid.equals(str(b,"owner")))labels.add("Přejmenovat košík");else if(b!=null&&yes(b,"shared"))labels.add("Opustit košík");
         new AlertDialog.Builder(this).setTitle("Nastavení").setItems(labels.toArray(new String[0]),(d,n)->{
-            if(n==0){EditText e=field("Jméno",name,60);new AlertDialog.Builder(this).setTitle("Změnit jméno").setView(e).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty()){name=value(e);prefs.edit().putString("name",name).apply();if(basketId==null)renderHome();else renderBasket();}}).show();}
+            if(n==0){EditText e=field("Jméno",name,60);new AlertDialog.Builder(this).setTitle("Změnit jméno").setView(e).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty()){name=value(e);prefs.edit().putString("name",name).apply();if(basketId==null)renderHome();else renderCurrent();}}).show();}
             else if(n==1){new AlertDialog.Builder(this).setTitle("Společný nákup "+BuildConfig.VERSION_NAME).setMessage("Jan Carbol / OpenAI\n\nAnonymní Firebase účet je vázán na tuto instalaci. Při smazání dat aplikace může být přístup k soukromým košíkům ztracen.\n\nZdrojový kód a verze: GitHub.").setNegativeButton("Zavřít",null).setPositiveButton("GitHub",(a,w)->startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/carbik007/Spolecny-nakup/releases")))).show();}
             else if(n==2){checkUpdates(true);}
+            else if(n==3){expirySettings();}
             else if(b!=null&&uid.equals(str(b,"owner"))){EditText e=field("Název",str(b,"name"),80);new AlertDialog.Builder(this).setTitle("Přejmenovat košík").setView(e).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",(a,w)->{if(!value(e).isEmpty())basketRef(b.getId()).update("name",value(e)).addOnFailureListener(this,this::fail);}).show();}
             else if(b!=null)new AlertDialog.Builder(this).setMessage("Opravdu chcete opustit košík? Opět se můžete připojit s pozvánkou.").setNegativeButton("Zrušit",null).setPositiveButton("Opustit",(a,w)->{basketRef(b.getId()).update("memberIds",FieldValue.arrayRemove(uid)).addOnFailureListener(this,this::fail);goHome();}).show();
         }).show();
+    }
+    private ScrollView scrollForm(LinearLayout form){ScrollView scroll=new ScrollView(this);scroll.addView(form);return scroll;}
+    private ImageView thumbnail(String photo,int size){
+        ImageView view=new ImageView(this);view.setImageBitmap(Photos.thumbnail(photo,dp(size)));view.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        view.setLayoutParams(new LinearLayout.LayoutParams(dp(size),dp(size)));view.setContentDescription("Zobrazit fotografii");view.setOnClickListener(v->photos.show(photo));return view;
+    }
+    private void photoField(LinearLayout form,String[] photo){
+        gap(form,10);LinearLayout holder=column();form.addView(holder);
+        Runnable[] redraw=new Runnable[1];redraw[0]=()->{
+            holder.removeAllViews();LinearLayout actions=row();
+            weighted(actions,btn(photo[0].isEmpty()?"Přidat fotografii":"Změnit fotografii",false,()->photos.choose(p->{photo[0]=p;redraw[0].run();})));
+            if(!photo[0].isEmpty()){holder.addView(thumbnail(photo[0],100));weighted(actions,btn("Odebrat",false,()->{photo[0]="";redraw[0].run();}));}
+            holder.addView(actions);
+        };redraw[0].run();
+    }
+    private void renderCurrent(){if(walletOpen)renderWallet();else renderBasket();}
+    private void backScreen(){if(walletOpen){walletOpen=false;closeWalletListener();renderBasket();}else goHome();}
+    private void closeWalletListener(){if(walletListener!=null){walletListener.remove();walletListener=null;}wallet.clear();walletLoaded=false;walletCache=false;walletPending=false;}
+    private CollectionReference walletRef(String id){return basketRef(id).collection("wallet");}
+    private void chooseWallet(){
+        String[] options=new String[baskets.size()];String[] ids=new String[baskets.size()];
+        for(int i=0;i<baskets.size();i++){DocumentSnapshot d=baskets.get(i);ids[i]=d.getId();options[i]=str(d,"name")+(yes(d,"shared")?" (sdílený)":" (soukromý)");}
+        new AlertDialog.Builder(this).setTitle("Vyberte soukromý nebo sdílený košík").setItems(options,(a,i)->{openBasket(ids[i]);openWallet();}).show();
+    }
+    private int walletTab=0;
+    private static final String[] WALLET_TYPES={"gift","coupon","loyalty"};
+    private static final String[] WALLET_NAMES={"Dárkové poukazy","Slevové kupony","Věrnostní karty"};
+    private static final String[] FORMATS={"Ručně / bez čárového kódu","EAN_13","EAN_8","CODE_128","CODE_39","UPC_A","UPC_E","QR_CODE","ITF","CODABAR","DATA_MATRIX","AZTEC","PDF_417"};
+    private void openWallet(){
+        if(basketId==null)return;closeWalletListener();walletOpen=true;walletTab=0;renderWallet();
+        final String id=basketId;
+        walletListener=walletRef(id).addSnapshotListener(MetadataChanges.INCLUDE,(snap,error)->{
+            if(!walletOpen||!id.equals(basketId)||isFinishing())return;
+            if(error!=null){fail(error);return;}if(snap==null)return;
+            wallet.clear();wallet.addAll(snap.getDocuments());walletLoaded=true;walletCache=snap.getMetadata().isFromCache();walletPending=snap.getMetadata().hasPendingWrites();renderWallet();
+        });
+        if(!prefs.getBoolean("expiry_explained",false)){
+            prefs.edit().putBoolean("expiry_explained",true).apply();
+            new AlertDialog.Builder(this).setTitle("Připomenutí platnosti").setMessage("Chcete dostávat upozornění na nevyužité poukazy a kupony, kterým zbývá nejvýše 7 dní?").setNegativeButton("Ne",null).setPositiveButton("Povolit",(d,w)->enableExpiry()).show();
+        }
+    }
+    private static long remainingDays(String date){if(date.isEmpty())return Long.MAX_VALUE;try{return java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(),java.time.LocalDate.parse(date));}catch(Exception e){return Long.MAX_VALUE;}}
+    private void renderWallet(){
+        DocumentSnapshot b=currentBasket();if(b==null)return;
+        shell("Poukazy a karty",true);status.setText(str(b,"name")+" · "+(yes(b,"shared")?"Sdílené":"Soukromé")+" · "+(walletPending?"Čeká na synchronizaci":walletCache?"Offline":walletLoaded?"Synchronizováno":"Načítání"));
+        LinearLayout tabs=row();
+        for(int i=0;i<WALLET_TYPES.length;i++){final int index=i;Button tab=btn(new String[]{"Poukazy","Kupony","Karty"}[i],walletTab==i,()->{walletTab=index;renderWallet();});weighted(tabs,tab);}body.addView(tabs);gap(body,12);
+        body.addView(txt(WALLET_NAMES[walletTab],20,DARK,true));gap(body,8);
+        ArrayList<DocumentSnapshot> entries=new ArrayList<>();for(DocumentSnapshot d:wallet)if(WALLET_TYPES[walletTab].equals(str(d,"type")))entries.add(d);
+        entries.sort(Comparator.comparing((DocumentSnapshot d)->yes(d,"used")).thenComparingLong(d->remainingDays(str(d,"expiry"))).thenComparing(d->str(d,"title")));
+        if(entries.isEmpty()){LinearLayout c=card(body);c.addView(txt(walletLoaded?"Zatím žádné položky":"Načítám…",17,DARK,true));}
+        for(DocumentSnapshot d:entries){
+            LinearLayout c=card(body);LinearLayout r=row();LinearLayout info=column();info.addView(txt(str(d,"title"),19,DARK,true));String shop=str(d,"store");if(!shop.isEmpty())info.addView(txt(shop,14,GRAY,false));
+            if(!str(d,"amount").isEmpty())info.addView(txt(str(d,"amount"),17,GREEN,true));
+            String expiry=str(d,"expiry");long days=remainingDays(expiry);
+            if(yes(d,"used"))info.addView(txt("Využito",14,GRAY,true));
+            else if(!expiry.isEmpty())info.addView(txt("Platnost do "+expiry+" · "+(days<0?"Prošlé":days==0?"Končí dnes":"Zbývá "+days+" dní"),14,days<=7?Color.rgb(170,67,26):GREEN,true));
+            if(!str(d,"note").isEmpty())info.addView(txt(str(d,"note"),14,GRAY,false));
+            r.addView(info,new LinearLayout.LayoutParams(0,-2,1));if(!str(d,"photo").isEmpty())r.addView(thumbnail(str(d,"photo"),65));r.addView(btn("⋮",false,()->walletMenu(d)));c.addView(r);
+            if(!str(d,"code").isEmpty()||!str(d,"photo").isEmpty()){gap(c,8);c.addView(btn("Zobrazit kód / kartu",false,()->showWalletCode(d)));}
+            else info.setOnClickListener(v->editWallet(d));
+        }
+        root.addView(btn("+ Přidat "+new String[]{"poukaz","kupon","kartu"}[walletTab],true,()->editWallet(null)));
+    }
+    private void walletMenu(DocumentSnapshot d){
+        boolean loyalty="loyalty".equals(str(d,"type"));
+        String[] options=loyalty?new String[]{"Upravit","Smazat"}:new String[]{"Upravit",yes(d,"used")?"Označit jako nevyužité":"Označit jako využité","Smazat"};
+        final DocumentReference ref=d.getReference();
+        new AlertDialog.Builder(this).setTitle(str(d,"title")).setItems(options,(a,i)->{
+            if(i==0)editWallet(d);else if(!loyalty&&i==1)ref.update("used",!yes(d,"used")).addOnFailureListener(this,this::fail);
+            else new AlertDialog.Builder(this).setMessage("Smazat tento záznam pro celý košík?").setNegativeButton("Zrušit",null).setPositiveButton("Smazat",(x,y)->ref.delete().addOnFailureListener(this,this::fail)).show();
+        }).show();
+    }
+    private void selectFormat(Spinner spinner,String format){if(spinner==null)return;for(int i=1;i<FORMATS.length;i++)if(FORMATS[i].equals(format)){spinner.setSelection(i);return;}spinner.setSelection(0);}
+    private void editWallet(DocumentSnapshot item){
+        if(basketId==null)return;final String id=basketId,type=item==null?WALLET_TYPES[walletTab]:str(item,"type");boolean loyalty=type.equals("loyalty");
+        LinearLayout form=column();pad(form,20);
+        EditText title=field("Název",item==null?"":str(item,"title"),100),shop=field("Obchod",item==null?(store==null?"":store):str(item,"store"),80);
+        form.addView(title);form.addView(shop);
+        EditText amount=field(type.equals("gift")?"Hodnota / zbývající hodnota":"Sleva (např. 20 %)",item==null?"":str(item,"amount"),80);if(!loyalty)form.addView(amount);
+        String[] expiry={item==null?"":str(item,"expiry")};LinearLayout dates=row();Button date=btn(expiry[0].isEmpty()?"Platnost: bez omezení":expiry[0],false,()->{});
+        date.setOnClickListener(v->{java.time.LocalDate selected=expiry[0].isEmpty()?java.time.LocalDate.now():java.time.LocalDate.parse(expiry[0]);
+            new DatePickerDialog(this,(p,y,m,d)->{expiry[0]=java.time.LocalDate.of(y,m+1,d).toString();date.setText(expiry[0]);},selected.getYear(),selected.getMonthValue()-1,selected.getDayOfMonth()).show();});
+        weighted(dates,date);weighted(dates,btn("Bez data",false,()->{expiry[0]="";date.setText("Platnost: bez omezení");}));form.addView(dates);
+        EditText code=field("EAN / čárový kód / kód kuponu",item==null?"":str(item,"code"),500);form.addView(code);
+        Spinner format=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,FORMATS);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);format.setAdapter(adapter);selectFormat(format,item==null?"":str(item,"format"));form.addView(format);
+        form.addView(btn("Naskenovat čárový kód / EAN",false,()->{
+            scanTarget=code;scanFormat=format;new com.google.zxing.integration.android.IntentIntegrator(this).setPrompt("Namiřte na čárový nebo QR kód").setBeepEnabled(false).setOrientationLocked(false).initiateScan();
+        }));
+        EditText note=field("Poznámka / podmínky",item==null?"":str(item,"note"),300);form.addView(note);
+        String[] photo={item==null?"":str(item,"photo")};photoField(form,photo);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(item==null?"Přidat záznam":"Upravit záznam").setView(scrollForm(form)).setNegativeButton("Zrušit",null).setPositiveButton("Uložit",null).create();
+        dialog.setOnShowListener(x->dialog.getButton(-1).setOnClickListener(v->{
+            if(value(title).isEmpty()){title.setError("Zadejte název");return;}
+            Map<String,Object> data=new HashMap<>();data.put("title",value(title));data.put("store",value(shop));data.put("type",type);data.put("expiry",expiry[0]);data.put("amount",loyalty?"":value(amount));data.put("code",value(code));
+            String fmt=format.getSelectedItemPosition()==0?"":(String)format.getSelectedItem();
+            if(loyalty&&fmt.isEmpty()&&value(code).matches("[0-9]{13}")&&barcode(value(code),"EAN_13")!=null)fmt="EAN_13";else if(loyalty&&fmt.isEmpty()&&value(code).matches("[0-9]{8}")&&barcode(value(code),"EAN_8")!=null)fmt="EAN_8";
+            if(!fmt.isEmpty()&&!value(code).isEmpty()){if(barcode(value(code),fmt)==null){code.setError("Kód neodpovídá zvolenému formátu");return;}}
+            data.put("format",fmt);data.put("note",value(note));data.put("photo",photo[0]);
+            if(item==null){data.put("used",false);data.put("authorUid",uid);data.put("createdAt",FieldValue.serverTimestamp());walletRef(id).add(data).addOnFailureListener(this,this::fail);}
+            else item.getReference().update(data).addOnFailureListener(this,this::fail);dialog.dismiss();
+        }));dialog.show();
+    }
+    private android.graphics.Bitmap barcode(String code,String fmt){
+        try{
+            com.google.zxing.BarcodeFormat f=com.google.zxing.BarcodeFormat.valueOf(fmt);
+            boolean square=f==com.google.zxing.BarcodeFormat.QR_CODE||f==com.google.zxing.BarcodeFormat.DATA_MATRIX||f==com.google.zxing.BarcodeFormat.AZTEC;
+            com.google.zxing.common.BitMatrix bits=new com.google.zxing.MultiFormatWriter().encode(code,f,square?650:1000,square?650:320);
+            int w=bits.getWidth(),h=bits.getHeight();int[] colors=new int[w*h];
+            for(int y=0;y<h;y++)for(int x=0;x<w;x++)colors[y*w+x]=bits.get(x,y)?Color.BLACK:Color.WHITE;
+            return android.graphics.Bitmap.createBitmap(colors,w,h,android.graphics.Bitmap.Config.ARGB_8888);
+        }catch(Exception e){return null;}
+    }
+    private void showWalletCode(DocumentSnapshot d){
+        LinearLayout l=column();pad(l,16);String code=str(d,"code"),fmt=str(d,"format");
+        if(!code.isEmpty()){
+            android.graphics.Bitmap bitmap=barcode(code,fmt);
+            if(bitmap!=null){ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setAdjustViewBounds(true);image.setBackgroundColor(Color.WHITE);l.addView(image,new LinearLayout.LayoutParams(-1,-2));}
+            TextView t=txt(code,20,DARK,true);t.setGravity(Gravity.CENTER);t.setTextIsSelectable(true);l.addView(t);gap(l,8);
+            l.addView(btn("Kopírovat kód",false,()->{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Kód",code));toast("Zkopírováno");}));
+        }
+        if(!str(d,"photo").isEmpty()){gap(l,8);ImageView img=new ImageView(this);img.setImageBitmap(Photos.bitmap(str(d,"photo")));img.setAdjustViewBounds(true);img.setOnClickListener(v->photos.show(str(d,"photo")));l.addView(img);}
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(str(d,"title")).setView(scrollForm(l)).setPositiveButton("Zavřít",null).create();
+        dialog.show();Window window=dialog.getWindow();if(window!=null){WindowManager.LayoutParams params=window.getAttributes();params.screenBrightness=1f;window.setAttributes(params);}
+    }
+    private void enableExpiry(){
+        prefs.edit().putBoolean("expiry_notifications",true).apply();
+        if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},606);
+        ExpiryWorker.schedule(this);
+    }
+    private void expirySettings(){
+        new AlertDialog.Builder(this).setTitle("Upozornění na expiraci").setMessage("Denní upozornění na platné, nevyužité poukazy a kupony s nejvýše 7 dny do konce platnosti.").setNegativeButton("Vypnout",(d,w)->{prefs.edit().putBoolean("expiry_notifications",false).apply();androidx.work.WorkManager.getInstance(this).cancelUniqueWork("expiry");}).setPositiveButton("Zapnout",(d,w)->enableExpiry()).show();
     }
     private boolean updateInProgress=false;
     private static int compareVersions(String a,String b) {
@@ -289,10 +431,15 @@ public class MainActivity extends Activity {
         }).start();
     }
     private void voice(AutoCompleteTextView field){speechTarget=field;Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"cs-CZ");i.putExtra(RecognizerIntent.EXTRA_PROMPT,"Co koupit?");try{startActivityForResult(i,SPEECH);}catch(ActivityNotFoundException e){toast("Rozpoznávání řeči není na zařízení dostupné.");}}
-    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(resultCode!=RESULT_OK||data==null)return;
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);
+        if(photos.result(requestCode,resultCode,data))return;
+        com.google.zxing.integration.android.IntentResult scan=com.google.zxing.integration.android.IntentIntegrator.parseActivityResult(requestCode,resultCode,data);
+        if(scan!=null){if(scan.getContents()!=null&&scanTarget!=null){scanTarget.setText(scan.getContents());selectFormat(scanFormat,scan.getFormatName());}scanTarget=null;scanFormat=null;return;}
+        if(resultCode!=RESULT_OK||data==null)return;
         if(requestCode==PICK_CONFIG){try(InputStream in=getContentResolver().openInputStream(data.getData())){connect(readLimited(in));}catch(Exception e){showConfig("Soubor se nepodařilo načíst.");}}
         else if(requestCode==SPEECH&&speechTarget!=null){ArrayList<String> matches=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);if(matches!=null&&!matches.isEmpty())speechTarget.setText(matches.get(0));speechTarget=null;}
     }
-    @Override public void onBackPressed(){if(basketId!=null)goHome();else super.onBackPressed();}
-    @Override protected void onDestroy(){if(basketsListener!=null)basketsListener.remove();if(itemsListener!=null)itemsListener.remove();super.onDestroy();}
+    @Override public void onBackPressed(){if(basketId!=null)backScreen();else super.onBackPressed();}
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);photos.permission(code,results);}
+    @Override protected void onDestroy(){if(basketsListener!=null)basketsListener.remove();if(itemsListener!=null)itemsListener.remove();closeWalletListener();super.onDestroy();}
 }

@@ -16,7 +16,7 @@ service cloud.firestore {
         && d.createdAt is timestamp;
     }
     function itemShape(d) {
-      return d.keys().hasOnly(['name','quantity','note','store','author','authorUid','done','archived','createdAt','doneBy','doneAt','archivedAt'])
+      return d.keys().hasOnly(['name','quantity','note','store','author','authorUid','done','archived','createdAt','doneBy','doneAt','archivedAt','photo'])
         && d.name is string && d.name.size() > 0 && d.name.size() <= 150
         && d.quantity is string && d.quantity.size() <= 50
         && d.note is string && d.note.size() <= 300
@@ -26,7 +26,21 @@ service cloud.firestore {
         && d.createdAt is timestamp && d.doneBy is string && d.doneBy.size() <= 60
         && (d.doneAt == null || d.doneAt is timestamp)
         && (d.archivedAt == null || d.archivedAt is timestamp)
-        && (!d.archived || d.done);
+        && (!d.archived || d.done)
+        && (!("photo" in d) || (d.photo is string && d.photo.size() <= 240000));
+    }
+    function walletShape(d) {
+      return d.keys().hasOnly(['type','title','store','code','format','expiry','amount','note','photo','used','authorUid','createdAt'])
+        && d.type in ['gift','coupon','loyalty']
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 100
+        && d.store is string && d.store.size() <= 80
+        && d.code is string && d.code.size() <= 500
+        && d.format is string && d.format.size() <= 40
+        && d.expiry is string && (d.expiry == '' || d.expiry.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))
+        && d.amount is string && d.amount.size() <= 80
+        && d.note is string && d.note.size() <= 300
+        && d.photo is string && d.photo.size() <= 240000
+        && d.used is bool && d.authorUid is string && d.createdAt is timestamp;
     }
     match /baskets/{id} {
       // The UUID is a bearer invitation for a shared basket. It is not enumerable.
@@ -52,6 +66,15 @@ service cloud.firestore {
             && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1)
         );
       allow delete: if false;
+      match /wallet/{entryId} {
+        allow read: if basketMember(id);
+        allow create: if basketMember(id) && walletShape(request.resource.data)
+          && request.resource.data.authorUid == request.auth.uid
+          && request.resource.data.createdAt == request.time && request.resource.data.used == false;
+        allow update: if basketMember(id) && walletShape(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['type','title','store','code','format','expiry','amount','note','photo','used']);
+        allow delete: if basketMember(id);
+      }
       match /items/{itemId} {
         allow read: if basketMember(id);
         allow create: if basketMember(id) && itemShape(request.resource.data)
@@ -61,7 +84,7 @@ service cloud.firestore {
           && request.resource.data.doneBy == '' && request.resource.data.doneAt == null
           && request.resource.data.archivedAt == null;
         allow update: if basketMember(id) && itemShape(request.resource.data)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','quantity','note','store','done','archived','doneBy','doneAt','archivedAt']);
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','quantity','note','store','done','archived','doneBy','doneAt','archivedAt','photo']);
         allow delete: if basketMember(id);
       }
     }

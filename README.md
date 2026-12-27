@@ -36,3 +36,11 @@ Pozor: testovací APK z různých běhů mohou mít odlišné debug podpisy. Ins
 Aktuální podepsané APK je na [GitHub Releases](https://github.com/carbik007/Spolecny-nakup/releases/latest). GitHub Actions sestaví a ověří release APK s konfigurací Firebase a stálým podpisem. Nové vydání vznikne při změně versionName; pro každou aktualizaci navyšte také versionCode.
 Konfigurace je uložena v repository secret `FIREBASE_CONFIG_JSON`, podpisový balíček v `ANDROID_SIGNING_BUNDLE`. Nepublikujte zálohu podpisu. První testovací APK 1.0.0 má jiný podpis; musí se odinstalovat před první instalací podepsaného vydání 1.0.1 (pozor na ztrátu anonymní identity a soukromých košíků).
 Aplikace kontroluje nová veřejná vydání při spuštění, ručně také v Nastavení. Stažení a instalaci potvrzuje uživatel.
+
+## Verze 1.1.0 – poukazy, kupony, karty a fotografie
+
+- V každém soukromém či sdíleném košíku je nová sekce Poukazy a karty, dostupná i z úvodní obrazovky. Dárkové poukazy a slevové kupony mají volitelné datum platnosti, hodnotu/slevu, kód, poznámku, fotografii a stav využití; všechny změny se synchronizují mezi členy košíku.
+- Věrnostní karty umožňují načíst čárový kód/EAN fotoaparátem, ruční zadání, fotografii celé karty a zobrazení kódu s vysokým jasem. O použitelnosti digitální kopie rozhoduje obchod.
+- Fotografie nákupních položek lze vyfotit nebo vybrat z galerie, zobrazit a odebrat. JPEG je zmenšen na nejvýše 1500 px na delší straně a 175 kB, ukládá se do Firestore (nevyžaduje Firebase Storage). Platí kvóty Firestore.
+- Volitelné denní upozornění na nevyužité poukazy a kupony do 7 dní před expirací; Android může zpozdit kontrolu na pozadí. Přístup do wallet a k fotografiím mají pouze členové košíku. Aktualizujte Firestore Rules před instalací 1.1.0.
+- Účtenky ani záruky nejsou součástí.
